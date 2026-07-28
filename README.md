@@ -64,6 +64,11 @@ install the worker dependencies and models, skipping its dev-nginx and Docker se
 This requires read only Janus credentials. If the folder exists it is left unchanged; run
 `./scripts/setup.sh --worker-only` from transcription-service if it still needs setup.
 
+Setup also checks for a sibling `../investigations-platform` checkout and clones it
+if missing. This private repository requires GitHub access via SSH. Existing
+checkouts are left unchanged. These are ordinary sibling checkouts, not Git
+submodules.
+
 Run the Scala backend:
 
 ```

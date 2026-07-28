@@ -39,4 +39,9 @@ if [[ ! -d ../transcription-service ]]; then
   (cd ../transcription-service && ./scripts/setup.sh --worker-only)
 fi
 
+if [[ ! -d ../investigations-platform ]]; then
+  echo "Cloning investigations-platform..."
+  git clone git@github.com:guardian/investigations-platform.git ../investigations-platform
+fi
+
 echo "Setup complete"
