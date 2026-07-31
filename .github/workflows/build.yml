@@ -16,6 +16,7 @@ jobs:
       # required by aws-actions/configure-aws-credentials
       id-token: write
       contents: read
+      pull-requests: write
     steps:
       - name: checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -78,7 +79,23 @@ jobs:
           mv cli/target/pfi-cli_0.1.0-SNAPSHOT_all.deb pfi-cli/pfi-cli.deb
           mv cli/target/universal/pfi-cli-0.1.0-SNAPSHOT.tgz pfi-public-downloads/pfi-cli.tar.gz
 
-      - name: Upload for playground
+      - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: './infra/cdk/.nvmrc'
+          cache: npm
+          cache-dependency-path: ./infra/cdk/package-lock.json
+
+      - name: cdk synth
+        working-directory: ./infra/cdk
+        run: |
+          npm ci
+          npm run lint
+          npm run test
+          npm run format -- --check
+          npm run synth
+
+      - name: riff-raff upload for playground
         uses: guardian/actions-riff-raff@9b7f9fe778957e6dc3ef4ab70fec015119ccba83 # v4.3.7
         with:
           projectName: investigations::pfi-playground
@@ -92,13 +109,12 @@ jobs:
               - pfi-cli/pfi-cli.deb
             pfi-public-downloads:
               - pfi-public-downloads/pfi-cli.tar.gz
-          configPath: riff-raff.yaml
+            cdk.out/main/pfi-playground:
+              - infra/cdk/cdk.out/main/pfi-playground/pfi-playground-investigations-rex.template.json
+          configPath: infra/cdk/cdk.out/main/pfi-playground/riff-raff.yaml
           commentingEnabled: 'false'
 
-      - name: Edit riff-raff file prior to re-upload
-        run: sed -i -e "s/pfi-playground/pfi-giant/g" riff-raff.yaml
-
-      - name: Upload for giant
+      - name: riff-raff upload for (PROD) giant
         uses: guardian/actions-riff-raff@9b7f9fe778957e6dc3ef4ab70fec015119ccba83 # v4.3.7
         with:
           projectName: investigations::pfi-giant
@@ -112,8 +128,7 @@ jobs:
               - pfi-cli/pfi-cli.deb
             pfi-public-downloads:
               - pfi-public-downloads/pfi-cli.tar.gz
-          configPath: riff-raff.yaml
+            cdk.out/main/pfi-giant:
+              - infra/cdk/cdk.out/main/pfi-giant/pfi-giant-investigations-rex.template.json
+          configPath: infra/cdk/cdk.out/main/pfi-giant/riff-raff.yaml
           commentingEnabled: 'false'
-
-      - name: Reset checkout just in case
-        run: sed -i -e "s/pfi-giant/pfi-playground/g" riff-raff.yaml
