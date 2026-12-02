@@ -143,11 +143,9 @@ case class ElasticsearchConfig(
   tableRowIndexName: String,
   eventIndexName: String,
   pageIndexNamePrefix: String,
-  shards: Int,
   // For when are port-forwarding to a remote instance of Elasticsearch and therefore can only connect to one node,
   // otherwise you will get connection errors
   disableSniffing: Option[Boolean]
-  // TODO MRB: customisable number of shards?
 )
 
 case class IngestConfig(
