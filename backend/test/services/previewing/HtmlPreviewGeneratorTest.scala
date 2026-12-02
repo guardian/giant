@@ -9,12 +9,12 @@ import org.scalatest.matchers.should.Matchers
 
 class HtmlPreviewGeneratorTest extends AnyFreeSpec with Matchers {
   "HtmlPreviewGenerator" - {
-    "should disable JavaScript when rendering" in {
+    "should disable local file access and JavaScript when rendering" in {
       val workspace = Paths.get("preview")
       val generator = new HtmlPreviewGenerator("wkhtmltopdf", workspace)
 
       generator.buildCommand(workspace.toString, "input.html", "output.pdf") shouldBe Seq(
-        "wkhtmltopdf", "--enable-local-file-access", "--disable-javascript", "input.html", "output.pdf"
+        "wkhtmltopdf", "--disable-local-file-access", "--disable-javascript", "input.html", "output.pdf"
       )
     }
 
