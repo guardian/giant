@@ -14,26 +14,14 @@ export function fetchResource(
   );
 }
 
-export async function confirmDeleteWithChildren(
-  uri: string,
-  name: string,
-  showAffectedCollections = true,
-): Promise<boolean> {
-  const query = new URLSearchParams({ uri });
-  const endpoint = `/api/blobs/delete-with-children?${query}`;
-  const collections: string[] = showAffectedCollections
-    ? await authFetch(endpoint).then((res) => res.json())
-    : [];
-  const warning = collections.length
-    ? `Files in "${name}" exist in the following collections:\n\n${collections.join("\n")}\n\n`
-    : "";
-  if (
-    !window.confirm(
-      `${warning}Permanently delete "${name}"${showAffectedCollections ? " and its contents" : ""} from Giant? This deletes all copies. Do you want to continue?`,
-    )
-  ) {
-    return false;
-  }
-  await authFetch(endpoint, { method: "DELETE" });
-  return true;
+function deleteWithChildrenEndpoint(uri: string) {
+  return `/api/blobs/delete-with-children?${new URLSearchParams({ uri })}`;
+}
+
+export function fetchAffectedCollections(uri: string): Promise<string[]> {
+  return authFetch(deleteWithChildrenEndpoint(uri)).then((res) => res.json());
+}
+
+export function deleteWithChildren(uri: string): Promise<Response> {
+  return authFetch(deleteWithChildrenEndpoint(uri), { method: "DELETE" });
 }

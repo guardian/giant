@@ -1,4 +1,3 @@
-import { confirmDeleteWithChildren } from "../../services/ResourceApi";
 import React, { ClipboardEventHandler } from "react";
 import * as R from "ramda";
 import Modal from "../UtilComponents/Modal";
@@ -67,6 +66,8 @@ import { reprocessBlob } from "../../actions/workspaces/reprocessBlob";
 import { reprocessFolder } from "../../actions/workspaces/reprocessFailedInFolder";
 import {
   DeleteModal,
+  DeleteWithChildrenModal,
+  DeleteWithChildrenTarget,
   ModalStatus,
   RemoveFromWorkspaceModal,
 } from "./ConfirmModal";
@@ -108,6 +109,7 @@ type State = {
   };
   columnsConfig: ColumnsConfig<WorkspaceEntry>;
   previousShiftClickSelectedEntries: TreeEntry<WorkspaceEntry>[];
+  deleteWithChildrenTarget?: DeleteWithChildrenTarget;
   deleteModalContext: {
     isOpen: boolean;
     entry: null | TreeEntry<WorkspaceEntry>;
@@ -1065,11 +1067,13 @@ class WorkspacesUnconnected extends React.Component<Props, State> {
               workspaceLeaf
             ) {
               this.closeContextMenu();
-              void confirmDeleteWithChildren(workspaceLeaf.uri, entry.name)
-                .then((deleted) => {
-                  if (deleted) window.location.reload();
-                })
-                .catch(() => window.alert(`Could not delete "${entry.name}".`));
+              this.setState({
+                deleteWithChildrenTarget: {
+                  uri: workspaceLeaf.uri,
+                  name: entry.name,
+                  showAffectedCollections: true,
+                },
+              });
               return;
             }
 
@@ -1397,6 +1401,14 @@ class WorkspacesUnconnected extends React.Component<Props, State> {
               this.props.currentWorkspace,
             )
           : null}
+        {this.state.deleteWithChildrenTarget && (
+          <DeleteWithChildrenModal
+            target={this.state.deleteWithChildrenTarget}
+            onDismiss={() =>
+              this.setState({ deleteWithChildrenTarget: undefined })
+            }
+          />
+        )}
         <DeleteModal
           deleteItemHandler={this.onDeleteItem(
             this.props.match.params.id,

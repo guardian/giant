@@ -10,10 +10,11 @@ import TreeBrowser from "../UtilComponents/TreeBrowser";
 import { ResourceBreadcrumbs } from "../ResourceBreadcrumbs";
 import DetectClickOutside from "../UtilComponents/DetectClickOutside";
 import AddToWorkspaceModal from "./AddToWorkspaceModal";
+import { fetchResource } from "../../services/ResourceApi";
 import {
-  confirmDeleteWithChildren,
-  fetchResource,
-} from "../../services/ResourceApi";
+  DeleteWithChildrenModal,
+  DeleteWithChildrenTarget,
+} from "../workspace/ConfirmModal";
 import { hasSingleBlobChild } from "../../util/resourceUtils";
 import sortBy from "lodash/sortBy";
 import {
@@ -125,6 +126,9 @@ export default function LazyTreeBrowser({
     positionY: number;
   }>({ isOpen: false, entry: null, positionX: 0, positionY: 0 });
 
+  const [deleteTarget, setDeleteTarget] =
+    useState<DeleteWithChildrenTarget | null>(null);
+
   const [addToWorkspaceModal, setAddToWorkspaceModal] = useState<{
     isOpen: boolean;
     resource: Resource | BasicResource | null;
@@ -175,24 +179,16 @@ export default function LazyTreeBrowser({
     );
   }
 
-  async function onDelete(entry: TreeEntry<BasicResource>) {
+  function onDelete(entry: TreeEntry<BasicResource>) {
     closeContextMenu();
-    const showAffectedCollections =
-      entry.data.type === "email" ||
-      entry.data.isExpandable ||
-      /\.zip$/i.test(entry.name);
-    try {
-      if (
-        await confirmDeleteWithChildren(
-          decodeURIComponent(entry.data.uri),
-          entry.name,
-          showAffectedCollections,
-        )
-      )
-        window.location.reload();
-    } catch {
-      window.alert(`Could not delete "${entry.name}".`);
-    }
+    setDeleteTarget({
+      uri: decodeURIComponent(entry.data.uri),
+      name: entry.name,
+      showAffectedCollections:
+        entry.data.type === "email" ||
+        entry.data.isExpandable ||
+        /\.zip$/i.test(entry.name),
+    });
   }
 
   function onAddToWorkspace(entry: TreeEntry<BasicResource>) {
@@ -312,6 +308,12 @@ export default function LazyTreeBrowser({
             )}
           </Menu>
         </DetectClickOutside>
+      )}
+      {deleteTarget && (
+        <DeleteWithChildrenModal
+          target={deleteTarget}
+          onDismiss={() => setDeleteTarget(null)}
+        />
       )}
       {addToWorkspaceModal.isOpen && addToWorkspaceModal.resource && (
         <AddToWorkspaceModal
