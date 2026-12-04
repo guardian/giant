@@ -33,11 +33,10 @@ fi
 
 ./scripts/start-containers.sh
 echo "setting useExternalExtractors to ${EXTERNAL}"
-SBT_ARGS=()
 if [[ "$EXTERNAL" == true ]]; then
-    SBT_ARGS=(-Dworker.useExternalExtractors=true -Dworker.useExternalOcrExtractor=true)
+    set -- -Dworker.useExternalExtractors=true -Dworker.useExternalOcrExtractor=true
     export LOCALSTACK_PORT=${LOCALSTACK_PORT:-4567}
     docker compose --profile external up -d --wait --wait-timeout 120 localstack
 fi
 
-sbt "${SBT_ARGS[@]}" backend/run -mem 4096 -jvm-debug 5005
+sbt "$@" backend/run -mem 4096 -jvm-debug 5005

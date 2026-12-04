@@ -1,4 +1,6 @@
 import React, { useState } from "react";
+import { useSelector } from "react-redux";
+import { GiantState } from "../../types/redux/GiantState";
 import { Menu } from "semantic-ui-react";
 import { Resource, BasicResource } from "../../types/Resource";
 import { getLastPart } from "../../util/stringUtils";
@@ -9,6 +11,10 @@ import { ResourceBreadcrumbs } from "../ResourceBreadcrumbs";
 import DetectClickOutside from "../UtilComponents/DetectClickOutside";
 import AddToWorkspaceModal from "./AddToWorkspaceModal";
 import { fetchResource } from "../../services/ResourceApi";
+import {
+  DeleteWithChildrenModal,
+  DeleteWithChildrenTarget,
+} from "../workspace/ConfirmModal";
 import { hasSingleBlobChild } from "../../util/resourceUtils";
 import sortBy from "lodash/sortBy";
 import {
@@ -99,8 +105,9 @@ export default function LazyTreeBrowser({
   descendantResources,
   getChildResource,
 }: PropTypes) {
-  // You can't currently perform any actions after selecting a resource but we
-  // highlight it anyway to avoid the UI feeling broken
+  const isAdmin = useSelector((state: GiantState) =>
+    state.users.myPermissions.includes("CanPerformAdminOperations"),
+  );
 
   const [focusedEntry, setFocusedEntry] =
     useState<TreeEntry<BasicResource> | null>(null);
@@ -118,6 +125,9 @@ export default function LazyTreeBrowser({
     positionX: number;
     positionY: number;
   }>({ isOpen: false, entry: null, positionX: 0, positionY: 0 });
+
+  const [deleteTarget, setDeleteTarget] =
+    useState<DeleteWithChildrenTarget | null>(null);
 
   const [addToWorkspaceModal, setAddToWorkspaceModal] = useState<{
     isOpen: boolean;
@@ -147,8 +157,7 @@ export default function LazyTreeBrowser({
     }
     e.preventDefault();
 
-    // Only show context menu for files, not expandable folders
-    if (isTreeLeaf(entry) && !entry.isExpandable) {
+    if (canDelete(entry) || (isTreeLeaf(entry) && !entry.isExpandable)) {
       setSelectedEntries([entry]);
       setFocusedEntry(entry);
       setContextMenu({
@@ -162,6 +171,24 @@ export default function LazyTreeBrowser({
 
   function closeContextMenu() {
     setContextMenu({ isOpen: false, entry: null, positionX: 0, positionY: 0 });
+  }
+
+  function canDelete(entry: TreeEntry<BasicResource>) {
+    return (
+      isAdmin && (entry.data.type === "file" || entry.data.type === "email")
+    );
+  }
+
+  function onDelete(entry: TreeEntry<BasicResource>) {
+    closeContextMenu();
+    setDeleteTarget({
+      uri: decodeURIComponent(entry.data.uri),
+      name: entry.name,
+      showAffectedCollections:
+        entry.data.type === "email" ||
+        entry.data.isExpandable ||
+        /\.zip$/i.test(entry.name),
+    });
   }
 
   function onAddToWorkspace(entry: TreeEntry<BasicResource>) {
@@ -260,21 +287,33 @@ export default function LazyTreeBrowser({
               left: contextMenu.positionX,
               top: contextMenu.positionY,
             }}
-            items={[
-              {
-                key: "addToWorkspace",
-                content: "Add to workspace",
-                icon: "plus",
-              },
-            ]}
             vertical
-            onItemClick={() => {
-              if (contextMenu.entry) {
-                onAddToWorkspace(contextMenu.entry);
-              }
-            }}
-          />
+          >
+            {isTreeLeaf(contextMenu.entry) &&
+              !contextMenu.entry.isExpandable && (
+                <Menu.Item
+                  icon="plus"
+                  content="Add to workspace"
+                  onClick={() =>
+                    contextMenu.entry && onAddToWorkspace(contextMenu.entry)
+                  }
+                />
+              )}
+            {canDelete(contextMenu.entry) && (
+              <Menu.Item
+                icon="trash"
+                content="Delete"
+                onClick={() => contextMenu.entry && onDelete(contextMenu.entry)}
+              />
+            )}
+          </Menu>
         </DetectClickOutside>
+      )}
+      {deleteTarget && (
+        <DeleteWithChildrenModal
+          target={deleteTarget}
+          onDismiss={() => setDeleteTarget(null)}
+        />
       )}
       {addToWorkspaceModal.isOpen && addToWorkspaceModal.resource && (
         <AddToWorkspaceModal
