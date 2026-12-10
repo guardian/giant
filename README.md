@@ -70,6 +70,13 @@ checkouts are left unchanged. The committed symlinks point to sibling checkouts;
 setup reads their targets when cloning. These are ordinary checkouts, not Git
 submodules. Scripts use the dot-prefixed paths, which CI replaces with real checkouts.
 
+Setup and backend startup fetch `origin/main` in both repositories and prominently
+warn if the checked-out commit differs, showing the branch and commits ahead/behind.
+Stale `main` is distinguished from feature-branch or divergent work, which may be
+intentional during parallel development. Missing checkouts or failed fetches warn
+without blocking startup. These checks never pull, switch branches or change working
+files, and are skipped when `CI=true`.
+
 Run the Scala backend:
 
 ```

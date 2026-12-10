@@ -20,6 +20,8 @@ if [[ ! -f "$SCRIPTPATH/../backend/conf/site.conf" ]]; then
     exit 1
 fi
 
+./scripts/check-external-repos.sh
+
 AVAILABLE_MEMORY=$(docker stats --no-stream --format "{{.MemUsage}}" | awk 'NR==1 {print int($3)}')
 
 # This is a threshold of 5 GiB, about 5.4 GB.

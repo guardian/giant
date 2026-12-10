@@ -47,4 +47,6 @@ if [[ ! -d .investigations-platform ]]; then
   git clone git@github.com:guardian/investigations-platform.git "$INVESTIGATIONS_PLATFORM_TARGET"
 fi
 
+./scripts/check-external-repos.sh
+
 echo "Setup complete"
