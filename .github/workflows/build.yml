@@ -17,6 +17,14 @@ jobs:
       id-token: write
       contents: read
     steps:
+      - name: checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: delete symlinks to sibling checkout
+        run: |
+          rm .investigations-platform
+          rm .transcription-service
+
       - name: Generate 'investigations-cross-repo-auth' Token
         id: investigations-cross-repo-auth
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
@@ -25,11 +33,22 @@ jobs:
           private-key: ${{ secrets.INVESTIGATIONS_CROSS_REPO_AUTH_APP_PRIVATE_KEY }}
           repositories: guardian/investigations-platform
 
-      - name: Checkout repository & submodules
+      - name: checkout transcription-service
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          repository: guardian/transcription-service
+          path: .transcription-service # hidden dir (same as symlink deleted above)
+
+      - name: sparse-checkout investigations-platform
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: guardian/investigations-platform
+          path: .investigations-platform # hidden dir (same as symlink deleted above)
           token: '${{ steps.investigations-cross-repo-auth.outputs.token }}'
-          submodules: recursive
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+          sparse-checkout: |
+            /giant-deploy/src/main/resources/pfi/investigations.yaml
 
       - name: Setup Java
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0

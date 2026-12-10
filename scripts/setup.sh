@@ -33,15 +33,18 @@ echo "Running cluster setup script to make sure giant can run libre office and w
 echo "Creating giant buckets in garage container"
 ./scripts/initialise-garage.sh
 
-if [[ ! -d ../transcription-service ]]; then
+# Git cannot clone into a dangling symlink, so clone into its target.
+if [[ ! -d .transcription-service ]]; then
   echo "Cloning and setting up transcription-service for external workers..."
-  git clone --branch main https://github.com/guardian/transcription-service.git ../transcription-service
-  (cd ../transcription-service && ./scripts/setup.sh --worker-only)
+  TRANSCRIPTION_SERVICE_TARGET=$(readlink .transcription-service)
+  git clone --branch main https://github.com/guardian/transcription-service.git "$TRANSCRIPTION_SERVICE_TARGET"
+  (cd .transcription-service && ./scripts/setup.sh --worker-only)
 fi
 
-if [[ ! -d ../investigations-platform ]]; then
+if [[ ! -d .investigations-platform ]]; then
   echo "Cloning investigations-platform..."
-  git clone git@github.com:guardian/investigations-platform.git ../investigations-platform
+  INVESTIGATIONS_PLATFORM_TARGET=$(readlink .investigations-platform)
+  git clone git@github.com:guardian/investigations-platform.git "$INVESTIGATIONS_PLATFORM_TARGET"
 fi
 
 echo "Setup complete"

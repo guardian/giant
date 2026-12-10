@@ -8,10 +8,11 @@ This standalone npm package owns the scenarios, test dependencies, browser confi
 
 With Docker Compose 2.24.4 or later, Java, sbt and Node 24 installed, run from the repository root:
 
-The external transcription and OCR scenarios need a sibling transcription-service checkout. Clone it if missing:
+The external transcription and OCR scenarios use `.transcription-service`, a committed
+symlink to the sibling checkout. If its target is missing, clone it from Giant's root:
 
 ```sh
-git clone --branch local-giant-support https://github.com/guardian/transcription-service.git ../transcription-service
+git clone --branch main https://github.com/guardian/transcription-service.git "$(readlink .transcription-service)"
 ```
 
 Set `TRANSCRIPTION_SERVICE_DIR` to use a checkout elsewhere. The worker runs directly
@@ -21,18 +22,19 @@ transcription-service setup can be reused. Ensure `ffmpeg`, Ghostscript, qpdf, P
 Install dependencies if needed and cache the public tiny model before running tests:
 
 ```sh
-cd ../transcription-service
+(
+cd .transcription-service
 npm ci --ignore-scripts
 uv venv --python 3.12
 uv export --frozen --no-hashes --no-emit-project | sed '/^nvidia-/d; /^triton==/d' > /tmp/transcription-cpu-requirements.txt
 uv pip sync --python .venv/bin/python --torch-backend cpu /tmp/transcription-cpu-requirements.txt
 HF_HUB_DISABLE_IMPLICIT_TOKEN=1 .venv/bin/python -c 'from faster_whisper.utils import download_model; download_model("tiny")'
-cd ../giant
+)
 ```
 
 Skip the environment installation commands if your worker is already set up. CI
 installs the locked Python dependencies with CPU PyTorch wheels, following the same
-commands, and checks out transcription-service's `local-giant-support` branch.
+commands, and replaces the symlink with a checkout of transcription-service's `main` branch.
 
 Then install the browser test dependencies:
 

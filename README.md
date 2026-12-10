@@ -58,16 +58,17 @@ Then run the setup script:
 ./scripts/setup.sh
 ```
 
-Setup checks for a sibling `../transcription-service` checkout. If it is missing,
+Setup checks for a checkout through the `.transcription-service` symlink. If it is missing,
 setup clones its `main` branch and runs `scripts/setup.sh --worker-only` there to
 install the worker dependencies and models, skipping its dev-nginx and Docker setup.
 This requires read only Janus credentials. If the folder exists it is left unchanged; run
 `./scripts/setup.sh --worker-only` from transcription-service if it still needs setup.
 
-Setup also checks for a sibling `../investigations-platform` checkout and clones it
+Setup also checks for a checkout through the `.investigations-platform` symlink and clones it
 if missing. This private repository requires GitHub access via SSH. Existing
-checkouts are left unchanged. These are ordinary sibling checkouts, not Git
-submodules.
+checkouts are left unchanged. The committed symlinks point to sibling checkouts;
+setup reads their targets when cloning. These are ordinary checkouts, not Git
+submodules. Scripts use the dot-prefixed paths, which CI replaces with real checkouts.
 
 Run the Scala backend:
 

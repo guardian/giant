@@ -17,7 +17,7 @@ const e2eDir = import.meta.dirname;
 const repoDir = resolve(e2eDir, "..");
 const transcriptionDir = resolve(
   process.env.TRANSCRIPTION_SERVICE_DIR ||
-    resolve(repoDir, "../transcription-service"),
+    resolve(repoDir, ".transcription-service"),
 );
 const artifacts = resolve(e2eDir, "reports/services");
 // Each run owns its containers and volumes; fixed ports prevent concurrent runs.
@@ -190,7 +190,7 @@ try {
   await access(resolve(transcriptionDir, "packages/worker/src/index.ts")).catch(
     () => {
       throw new Error(
-        `Missing transcription-service checkout at ${transcriptionDir}. Clone guardian/transcription-service (branch local-giant-support) there, or set TRANSCRIPTION_SERVICE_DIR.`,
+        `Missing transcription-service checkout at ${transcriptionDir}. Run ./scripts/setup.sh from Giant's root to populate .transcription-service, or set TRANSCRIPTION_SERVICE_DIR.`,
       );
     },
   );
