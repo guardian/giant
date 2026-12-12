@@ -66,6 +66,8 @@ import { reprocessBlob } from "../../actions/workspaces/reprocessBlob";
 import { reprocessFolder } from "../../actions/workspaces/reprocessFailedInFolder";
 import {
   DeleteModal,
+  DeleteWithChildrenModal,
+  DeleteWithChildrenTarget,
   ModalStatus,
   RemoveFromWorkspaceModal,
 } from "./ConfirmModal";
@@ -107,6 +109,7 @@ type State = {
   };
   columnsConfig: ColumnsConfig<WorkspaceEntry>;
   previousShiftClickSelectedEntries: TreeEntry<WorkspaceEntry>[];
+  deleteWithChildrenTarget?: DeleteWithChildrenTarget;
   deleteModalContext: {
     isOpen: boolean;
     entry: null | TreeEntry<WorkspaceEntry>;
@@ -902,6 +905,20 @@ class WorkspacesUnconnected extends React.Component<Props, State> {
     const deleteFileContent = "Delete file";
 
     const isRemoteIngest = entry.id.startsWith("RemoteIngest");
+    const isArchiveOrEmail =
+      workspaceLeaf &&
+      [
+        "application/zip",
+        "application/x-zip-compressed",
+        "message/rfc822",
+        "application/mbox",
+        "application/vnd.ms-outlook",
+        "application/vnd.ms-outlook-pst",
+        "application/vnd.ms-outlook-olm",
+      ].includes(workspaceLeaf.mimeType);
+    const isAdmin = this.props.myPermissions.includes(
+      "CanPerformAdminOperations",
+    );
 
     const items = [
       { key: "copyFilename", content: copyFilenameContent, icon: "copy" },
@@ -921,7 +938,9 @@ class WorkspacesUnconnected extends React.Component<Props, State> {
     }
 
     if (
-      entry.data.addedBy.username === currentUser.username &&
+      (isArchiveOrEmail
+        ? isAdmin
+        : entry.data.addedBy.username === currentUser.username) &&
       isWorkspaceFile &&
       !isRemoteIngest
     ) {
@@ -951,10 +970,6 @@ class WorkspacesUnconnected extends React.Component<Props, State> {
         icon: "linkify",
       });
     }
-
-    const isAdmin = this.props.myPermissions.includes(
-      "CanPerformAdminOperations",
-    );
 
     if (isAdmin && isWorkspaceFolder && !isRemoteIngest) {
       items.push({
@@ -1044,6 +1059,22 @@ class WorkspacesUnconnected extends React.Component<Props, State> {
                 menuItem.icon = "check";
                 closeMenuDelay = 700;
               }
+            }
+
+            if (
+              menuItemProps.content === deleteFileContent &&
+              isArchiveOrEmail &&
+              workspaceLeaf
+            ) {
+              this.closeContextMenu();
+              this.setState({
+                deleteWithChildrenTarget: {
+                  uri: workspaceLeaf.uri,
+                  name: entry.name,
+                  showAffectedCollections: true,
+                },
+              });
+              return;
             }
 
             if (
@@ -1370,6 +1401,14 @@ class WorkspacesUnconnected extends React.Component<Props, State> {
               this.props.currentWorkspace,
             )
           : null}
+        {this.state.deleteWithChildrenTarget && (
+          <DeleteWithChildrenModal
+            target={this.state.deleteWithChildrenTarget}
+            onDismiss={() =>
+              this.setState({ deleteWithChildrenTarget: undefined })
+            }
+          />
+        )}
         <DeleteModal
           deleteItemHandler={this.onDeleteItem(
             this.props.match.params.id,

@@ -1,4 +1,8 @@
-import React from "react";
+import React, { useEffect, useState } from "react";
+import {
+  deleteWithChildren,
+  fetchAffectedCollections,
+} from "../../services/ResourceApi";
 import { GiantState } from "../../types/redux/GiantState";
 import { connect } from "react-redux";
 import Modal from "../UtilComponents/Modal";
@@ -14,12 +18,16 @@ export function DeleteModal({
   setModalOpen,
   deleteStatus,
   entry,
+  confirmation,
+  proceedDisabled,
 }: {
   deleteItemHandler: () => void;
   isOpen: boolean;
   setModalOpen: (value: boolean) => void;
   deleteStatus: ModalStatus;
-  entry: null | TreeEntry<WorkspaceEntry>;
+  entry: Pick<TreeEntry<WorkspaceEntry>, "id" | "name"> | null;
+  confirmation?: React.ReactNode;
+  proceedDisabled?: boolean;
 }) {
   if (entry !== null) {
     const isRemoteIngest = entry.id.startsWith("RemoteIngest");
@@ -30,10 +38,12 @@ export function DeleteModal({
       failed: `Failed to ${isRemoteIngest ? "dismiss" : "delete"} item from Giant`,
     };
 
-    const modalMessage: Record<ModalStatus, string> = {
-      unconfirmed: `This will ${
-        isRemoteIngest ? "dismiss the failed capture" : "delete the file"
-      } [${entry.name}] from Giant. It cannot be undone. Are you sure you want to proceed?`,
+    const modalMessage: Record<ModalStatus, React.ReactNode> = {
+      unconfirmed:
+        confirmation ??
+        `This will ${
+          isRemoteIngest ? "dismiss the failed capture" : "delete the file"
+        } [${entry.name}] from Giant. It cannot be undone. Are you sure you want to proceed?`,
       doing: "",
       done: `This item has been successfully ${isRemoteIngest ? "dismissed" : "deleted"} from Giant.`,
       failed: `Failed to ${isRemoteIngest ? "dismiss" : "delete"} item from Giant. Please contact the administrator to ${isRemoteIngest ? "dismiss" : "delete"} this item.`,
@@ -47,11 +57,100 @@ export function DeleteModal({
         status={deleteStatus}
         modalTitle={modalTitle}
         modalMessage={modalMessage}
+        proceedDisabled={proceedDisabled}
       />
     );
   }
 
   return null;
+}
+
+export type DeleteWithChildrenTarget = {
+  uri: string;
+  name: string;
+  showAffectedCollections: boolean;
+};
+
+export function DeleteWithChildrenModal({
+  target,
+  onDismiss,
+}: {
+  target: DeleteWithChildrenTarget;
+  onDismiss: () => void;
+}) {
+  const { uri, name, showAffectedCollections } = target;
+  const [status, setStatus] = useState<ModalStatus>("unconfirmed");
+  const [collections, setCollections] = useState<string[] | null>(
+    showAffectedCollections ? null : [],
+  );
+  const [previewFailed, setPreviewFailed] = useState(false);
+
+  useEffect(() => {
+    if (!showAffectedCollections) return;
+
+    let active = true;
+    fetchAffectedCollections(uri).then(
+      (result) => {
+        if (active) setCollections(result);
+      },
+      () => {
+        if (active) setPreviewFailed(true);
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [uri, showAffectedCollections]);
+
+  async function confirm() {
+    setStatus("doing");
+    try {
+      await deleteWithChildren(uri);
+      window.location.reload();
+    } catch {
+      setStatus("failed");
+    }
+  }
+
+  return (
+    <DeleteModal
+      entry={{ id: uri, name }}
+      isOpen
+      deleteStatus={status}
+      setModalOpen={(open) => {
+        if (!open && status !== "doing") onDismiss();
+      }}
+      deleteItemHandler={confirm}
+      proceedDisabled={collections === null}
+      confirmation={
+        previewFailed ? (
+          "Could not load the affected collections."
+        ) : collections === null ? (
+          <ProgressAnimation />
+        ) : (
+          <>
+            {!!collections.length && (
+              <>
+                <p>Files in "{name}" exist in the following collections:</p>
+                <ul
+                  style={{ paddingInlineStart: "1.5em", marginBlockEnd: "1em" }}
+                >
+                  {collections.map((collection) => (
+                    <li key={collection}>{collection}</li>
+                  ))}
+                </ul>
+              </>
+            )}
+            <p>
+              This will permanently delete "{name}"
+              {showAffectedCollections ? " and its contents" : ""} from Giant,
+              in all the locations listed above. Do you want to continue?
+            </p>
+          </>
+        )
+      }
+    />
+  );
 }
 
 export function RemoveFromWorkspaceModal({
@@ -109,13 +208,15 @@ function ConfirmModal({
   status,
   modalTitle,
   modalMessage,
+  proceedDisabled,
 }: {
   handler: () => void;
   isOpen: boolean;
   setModalOpen: (value: boolean) => void;
   status: ModalStatus;
   modalTitle: Record<ModalStatus, string>;
-  modalMessage: Record<ModalStatus, string>;
+  modalMessage: Record<ModalStatus, React.ReactNode>;
+  proceedDisabled?: boolean;
 }) {
   const onDismiss = () => {
     setModalOpen(false);
@@ -143,7 +244,11 @@ function ConfirmModal({
                 <button className="btn" onClick={onDismiss}>
                   Cancel
                 </button>
-                <button className="btn" onClick={handle}>
+                <button
+                  className="btn"
+                  onClick={handle}
+                  disabled={proceedDisabled}
+                >
                   Proceed
                 </button>
               </>

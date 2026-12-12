@@ -13,3 +13,15 @@ export function fetchResource(
     (res) => res.json(),
   );
 }
+
+function deleteWithChildrenEndpoint(uri: string) {
+  return `/api/blobs/delete-with-children?${new URLSearchParams({ uri })}`;
+}
+
+export function fetchAffectedCollections(uri: string): Promise<string[]> {
+  return authFetch(deleteWithChildrenEndpoint(uri)).then((res) => res.json());
+}
+
+export function deleteWithChildren(uri: string): Promise<Response> {
+  return authFetch(deleteWithChildrenEndpoint(uri), { method: "DELETE" });
+}
