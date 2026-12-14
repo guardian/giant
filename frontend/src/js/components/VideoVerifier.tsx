@@ -17,6 +17,7 @@ import {
   EuiSwitch,
   EuiLink,
   EuiFlexGroup,
+  EuiCallOut,
 } from "@elastic/eui";
 import authFetch from "../util/auth/authFetch";
 
@@ -67,6 +68,8 @@ export const VideoVerifier = () => {
   const countOfCompleted = Object.entries(results).length;
 
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isLoading, setIsLoading] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   const [userEmail, setUserEmail] = useState<string | null>(null);
 
@@ -198,7 +201,10 @@ export const VideoVerifier = () => {
     if (!text?.trim()) {
       return;
     }
-    const rows = text.split("\n").map((row) => row.split("\t"));
+    const rows = text
+      .split(/\r?\n/)
+      .filter((row) => row.trim())
+      .map((row) => row.split("\t"));
     if (rows.length === 0 || rows[0].length < 7) {
       alert("Pasted data does not have the expected number of columns (7)");
       return;
@@ -228,6 +234,10 @@ export const VideoVerifier = () => {
   };
 
   useEffect(() => {
+    let cancelled = false;
+    setPreSignedUrls({});
+    setLoadError(null);
+    setIsLoading(input.length > 0);
     if (input.length > 0) {
       authFetch(`/api/video-verifier/fetch`, {
         method: "POST",
@@ -237,12 +247,28 @@ export const VideoVerifier = () => {
         body: JSON.stringify(input),
       })
         .then((response) => {
+          if (cancelled) return;
           const email = response.headers.get("X-UserEmail");
           email?.includes("@") && setUserEmail(email);
           return response.json();
         })
-        .then(setPreSignedUrls);
+        .then((urls) => {
+          if (!cancelled) setPreSignedUrls(urls);
+        })
+        .catch((error: unknown) => {
+          if (!cancelled) {
+            setLoadError(
+              `Unable to load video URLs: ${error instanceof Error ? error.message : String(error)}. Only the investigations-data-dev bucket is supported.`,
+            );
+          }
+        })
+        .finally(() => {
+          if (!cancelled) setIsLoading(false);
+        });
     }
+    return () => {
+      cancelled = true;
+    };
   }, [input]);
 
   const videoPlayerRef = useRef<HTMLVideoElement>(null);
@@ -261,7 +287,13 @@ export const VideoVerifier = () => {
       onKeyUp={keyHandler}
     >
       <div style={{ width: "67vw" }}>
-        <p>Enter video URLs below (one per line):</p>
+        <p>
+          Paste spreadsheet rows matching the columns below. Only the
+          investigations-data-dev bucket is supported.
+        </p>
+        {loadError && (
+          <EuiCallOut title={loadError} color="danger" role="alert" />
+        )}
         <div
           style={{
             overflowY: "scroll",
@@ -335,7 +367,7 @@ export const VideoVerifier = () => {
                 field: "timestamp",
                 name: "Timestamp",
                 align: "right",
-                render: (timestamp: number, item) => (
+                render: (timestamp: number) => (
                   <EuiLink
                     onClick={() => {
                       setTimeout(() => {
@@ -379,7 +411,7 @@ export const VideoVerifier = () => {
             src={`${GOOGLE_FORM_URL}/viewform?embedded=true`}
             height={210}
             style={{ width: "100%" }}
-            onLoad={(e) => {
+            onLoad={() => {
               // TODO is there a way to see if success
               if (currentInputItem) {
                 setResults((prev) => ({
@@ -400,7 +432,7 @@ export const VideoVerifier = () => {
         </div>
       </div>
       <div style={{ width: "33vw", textAlign: "center" }}>
-        {input.length > Object.keys(preSignedUrls).length && (
+        {isLoading && (
           <div>
             <EuiLoadingSpinner /> LOADING TEMPORARY URLs{" "}
           </div>

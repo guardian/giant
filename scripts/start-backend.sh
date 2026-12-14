@@ -40,4 +40,4 @@ if [[ "$EXTERNAL" == true ]]; then
     docker compose --profile external up -d --wait --wait-timeout 120 localstack
 fi
 
-sbt "${SBT_ARGS[@]}" backend/run -mem 4096 -jvm-debug 5005
+sbt ${SBT_ARGS[@]+"${SBT_ARGS[@]}"} backend/run -mem 4096 -jvm-debug 5005

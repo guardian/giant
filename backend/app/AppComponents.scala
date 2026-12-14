@@ -55,7 +55,7 @@ import java.net.InetAddress
 import java.nio.file.Paths
 import java.security.Security
 import java.time.Clock
-import scala.concurrent.Await
+import scala.concurrent.{Await, Future}
 import scala.concurrent.duration._
 import scala.language.postfixOps
 import scala.util.control.NonFatal
@@ -237,6 +237,12 @@ class AppComponents(context: Context, config: Config)
     val pagesController = new PagesController(authControllerComponents, manifest, esResources, pages2, annotations, previewStorage)
     val ingestionController = new Ingestion(authControllerComponents, ingestStorage)
     val ingestionEventsController = new IngestionEvents(authControllerComponents, postgresClient, users )
+    val videoVerifierPresigner = S3Presigner.builder()
+      .region(Region.US_EAST_1)
+      .credentialsProvider(awsCredentialsProvider)
+      .build()
+    applicationLifecycle.addStopHook(() => Future.successful(videoVerifierPresigner.close()))
+    val videoVerifierController = new VideoVerifier(authControllerComponents, videoVerifierPresigner)
 
     val workerControl = config.aws match {
       case Some(awsDiscoveryConfig) =>
@@ -300,6 +306,7 @@ class AppComponents(context: Context, config: Config)
       workspacesController,
       previewController,
       usersController,
+      videoVerifierController,
       authController,
       appController,
       genesisController,

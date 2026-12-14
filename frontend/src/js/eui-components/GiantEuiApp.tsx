@@ -4,6 +4,7 @@ import GiantEuiHeader from "./GiantEuiHeader";
 import GiantEuiSettings from "./GiantEuiSettings";
 import GiantEuiWorkspace from "./GiantEuiWorkspace";
 import { headerHeight } from "./displayConstants";
+import { VideoVerifier } from "../components/VideoVerifier";
 
 export default function GiantEuiApp() {
   return (
@@ -12,6 +13,7 @@ export default function GiantEuiApp() {
       <div style={{ marginTop: headerHeight }}>
         <Route path="/settings" component={GiantEuiSettings} />
         <Route path="/workspaces/:id" component={GiantEuiWorkspace} />
+        <Route path="/video-verifier" component={VideoVerifier} />
       </div>
     </React.Fragment>
   );
