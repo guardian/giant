@@ -5,6 +5,7 @@ import cats.syntax.either._
 import java.net.URI
 import software.amazon.awssdk.services.sns.SnsClient
 import software.amazon.awssdk.services.sqs.SqsClient
+import software.amazon.awssdk.services.ssm.SsmClient
 import software.amazon.awssdk.services.s3.presigner.S3Presigner
 import software.amazon.awssdk.regions.Region
 import com.gu.pandomainauth
@@ -45,6 +46,7 @@ import services.table.ElasticsearchTable
 import services.users.Neo4jUserManagement
 import utils._
 import utils.attempt.AttemptAwait._
+import utils.attempt.Attempt
 import utils.auth.providers.{DatabaseUserProvider, PanDomainUserProvider}
 import utils.auth.totp.{SecureSecretGenerator, Totp}
 import utils.auth.{DefaultAuthActionBuilder, PasswordHashing, PasswordValidator}
@@ -59,6 +61,7 @@ import scala.concurrent.{Await, Future}
 import scala.concurrent.duration._
 import scala.language.postfixOps
 import scala.util.control.NonFatal
+import scala.util.Using
 
 class AppComponents(context: Context, config: Config)
   extends BuiltInComponentsFromContext(context) with AssetsComponents with HttpFiltersComponents with AhcWSComponents with Logging {
@@ -238,11 +241,23 @@ class AppComponents(context: Context, config: Config)
     val ingestionController = new Ingestion(authControllerComponents, ingestStorage)
     val ingestionEventsController = new IngestionEvents(authControllerComponents, postgresClient, users )
     val videoVerifierPresigner = S3Presigner.builder()
-      .region(Region.US_EAST_1)
+      .region(Region.EU_WEST_1)
       .credentialsProvider(awsCredentialsProvider)
       .build()
     applicationLifecycle.addStopHook(() => Future.successful(videoVerifierPresigner.close()))
-    val videoVerifierController = new VideoVerifier(authControllerComponents, videoVerifierPresigner)
+    lazy val videoVerificationService = {
+      val settings = if (config.aws.isDefined) config.videoVerifier else {
+        Using.resource(SsmClient.builder()
+          .region(Region.EU_WEST_1)
+          .credentialsProvider(awsCredentialsProvider)
+          .build())(AwsDiscovery.readLocalVideoVerifierConfig)
+      }
+      settings.map { settings =>
+        new VideoVerificationService(GoogleVideoVerificationSheets(settings), settings.categories)(s3ExecutionContext)
+      }
+    }
+    val videoVerifierController = new VideoVerifier(authControllerComponents, videoVerifierPresigner,
+      () => Attempt.async.catchNonFatalBlasé(videoVerificationService)(s3ExecutionContext))
 
     val workerControl = config.aws match {
       case Some(awsDiscoveryConfig) =>

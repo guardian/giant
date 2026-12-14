@@ -3,12 +3,12 @@ package utils
 import java.util.Locale
 import software.amazon.awssdk.services.ec2.model.{DescribeInstancesRequest, Filter, Instance}
 import software.amazon.awssdk.services.ec2.Ec2Client
-import software.amazon.awssdk.services.ssm.model.GetParameterRequest
+import software.amazon.awssdk.services.ssm.model.{GetParameterRequest, ParameterNotFoundException}
 import software.amazon.awssdk.services.ssm.SsmClient
 import software.amazon.awssdk.imds.Ec2MetadataClient
 import com.typesafe.config.ConfigValueFactory.fromAnyRef
 import org.apache.commons.lang3.StringUtils
-import services.{AWSDiscoveryConfig, BucketConfig, Config, DatabaseAuthConfig, PostgresConfig}
+import services.{AWSDiscoveryConfig, BucketConfig, Config, DatabaseAuthConfig, PostgresConfig, VideoVerifierConfig}
 import software.amazon.awssdk.services.secretsmanager.SecretsManagerClient
 import software.amazon.awssdk.services.secretsmanager.model.GetSecretValueRequest
 import play.api.libs.json.Json
@@ -102,6 +102,8 @@ object AwsDiscovery extends Logging {
         outputQueueUrl = readSSMParameter("remoteIngest/outputQueueUrl", stack, stage, ssmClient)
       ),
       sqs = config.sqs.copy(endpoint = None),
+      videoVerifier = if (runningLocally) readLocalVideoVerifierConfig(ssmClient)
+        else readVideoVerifierConfig(stack, stage, ssmClient),
       underlying = config.underlying
         .withValue("play.http.secret.key", fromAnyRef(readSSMParameter("pfi/playSecret", stack, stage, ssmClient)))
         .withValue("pekko.actor.provider", fromAnyRef("local")) // disable Pekko clustering, we query EC2 directly
@@ -231,6 +233,29 @@ object AwsDiscovery extends Logging {
 
     val response = ssmClient.getParameter(request)
     response.parameter().value()
+  }
+
+  def readLocalVideoVerifierConfig(ssmClient: SsmClient): Option[VideoVerifierConfig] =
+    readVideoVerifierConfig("pfi-playground", "CODE", ssmClient)
+
+  private def readVideoVerifierConfig(stack: String, stage: String, ssmClient: SsmClient): Option[VideoVerifierConfig] =
+    readOptionalSSMParameter("videoVerifier/spreadsheetId", stack, stage, ssmClient).map { spreadsheetId =>
+      val serviceAccountJson = readSSMParameter("videoVerifier/serviceAccountJson", stack, stage, ssmClient)
+      val categories = readSSMParameter("videoVerifier/categories", stack, stage, ssmClient)
+        .split(",", -1).map(_.trim).toList
+      require(categories.forall(_.nonEmpty), "videoVerifier/categories must be a non-empty StringList without empty entries")
+      require(categories.distinct == categories, "videoVerifier/categories must not contain duplicate categories")
+      VideoVerifierConfig(spreadsheetId, serviceAccountJson, categories)
+    }
+
+  private def readOptionalSSMParameter(name: String, stack: String, stage: String, ssmClient: SsmClient): Option[String] = {
+    try {
+      Some(readSSMParameter(name, stack, stage, ssmClient))
+    } catch {
+      case _: ParameterNotFoundException =>
+        logger.info(s"Optional parameter /pfi/$stack/$stage/$name is absent; video verifier is disabled")
+        None
+    }
   }
 
   private def getDbSecrets(stack: String, secretsManagerClient: SecretsManagerClient): Option[PostgresConfig] = {
