@@ -153,6 +153,52 @@ class WorkspacesITest extends AnyFunSuite
     }
   }
 
+  test("processing rollups count files and tasks separately at every level") {
+    asUser("paul") { implicit controllers =>
+      // The fixture's files are all fully processed, so attach outstanding extractor tasks directly:
+      // two tasks on one nested file (f/g/1.txt) and one task on a file directly inside f.
+      attachOutstandingTasks(itemIds.`f/g/1.txt`.nodeId, count = 2)
+      attachOutstandingTasks(itemIds.`f/1.txt`.nodeId, count = 1)
+
+      insideNode(getWorkspace(paulWorkspace.id).rootNode) { root =>
+        // two files are processing, with three tasks between them
+        processingCounts(root) should be((2L, 3L))
+
+        insideNode(root.children.find(_.id == itemIds.f).value) { f =>
+          processingCounts(f) should be((2L, 3L))
+
+          insideNode(f.children.find(_.id == itemIds.`f/g`).value) { g =>
+            processingCounts(g) should be((1L, 2L))
+          }
+          insideNode(f.children.find(_.id == itemIds.`f/h`).value) { h =>
+            processingCounts(h) should be((0L, 0L))
+          }
+        }
+      }
+    }
+  }
+
+  // (files still processing, outstanding tasks) as rolled up onto a folder
+  private def processingCounts(node: TreeNode[WorkspaceEntry]): (Long, Long) = node.data match {
+    case folder: WorkspaceNode => (folder.descendantsProcessingLeafCount, folder.descendantsProcessingTaskCount)
+    case other => fail(s"expected a folder but got $other")
+  }
+
+  private def attachOutstandingTasks(nodeId: String, count: Int): Unit = {
+    val session = neo4jTestService.neo4jDriver.session()
+    try {
+      (1 to count).foreach { _ =>
+        session.run(
+          """MATCH (n:WorkspaceNode {id: $nodeId})
+            |MATCH (r:Resource {uri: n.uri})
+            |MERGE (e:Extractor {name: 'itest-extractor'})
+            |CREATE (r)<-[:TODO]-(e)""".stripMargin,
+          parameters("nodeId", nodeId)
+        ).consume()
+      }
+    } finally session.close()
+  }
+
   test("we're back to the initial state after adding folder g") {
     asUser("paul") { implicit controllers =>
       val paulWorkspaceFromApi = getWorkspace(paulWorkspace.id)
@@ -787,15 +833,13 @@ class WorkspacesITest extends AnyFunSuite
       // 2 (f-1.txt) + 1 (f-2.txt); f-g-1.txt's task is excluded because its extraction failed
       aggregate.processingTaskCount should be(3)
       // f-1.txt and f-2.txt are processing; f-g-1.txt counts as failed, not as processing.
-      // Asserted as an absolute value rather than against the eager root rollup: the eager
-      // descendantsProcessingLeafCount sums task counts for sub-folders, so the two disagree on
-      // nested data until that rollup is corrected.
       aggregate.processingFileCount should be(2)
 
       // the two independent implementations now agree on non-zero data (a real cross-check)
       inside(getWorkspace(paulWorkspace.id).rootNode) {
         case TreeNode(_, _, root: WorkspaceNode, _) =>
           aggregate.processingTaskCount should be(root.descendantsProcessingTaskCount)
+          aggregate.processingFileCount should be(root.descendantsProcessingLeafCount)
           aggregate.failedCount should be(root.descendantsFailedCount)
       }
     }
