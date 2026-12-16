@@ -26,10 +26,13 @@ validated the approach end-to-end: a 101k-item workspace opened in ~2s versus ~2
    it. On the eager path every folder id is recorded at load, so "fully loaded" is the special
    case, not a different mechanism.
 3. **Merges preserve already-loaded subtrees.** Refreshing a parent must not collapse or discard
-   its loaded descendants (`mergeFetchedNode` keeps the old child subtree, adopting fresh
+   its loaded descendants (`mergeFetchedNodes` keeps the old child subtree, adopting fresh
    name/data). Corollary: anything the children endpoint returns as parent/child *data* must be
    complete, because the merge adopts it wholesale — this is why the lazy queries return
    `capturedFromURL` and inline processing status, not a folder-shaped subset.
+   For a same-workspace move, refresh the source and destination parents in one batch so the
+   loaded subtree can follow the folder. Apply no part of the batch if a fetch fails. Queue
+   batches per workspace so a slower, older refresh cannot overwrite a newer one.
 4. **Untouched branches keep their object identity.** A merge returns the same references for
    branches it didn't change, so an unapplied merge is detectable (`result === tree`) and stored
    references (selection, focus, expansion) stay meaningful.

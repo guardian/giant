@@ -150,67 +150,61 @@ export function newSelectionFromShiftClick<T>(
   ];
 }
 
-// Merge a freshly-fetched node (`fresh`, carrying its direct children) into `entry` at the node
-// with the same id. Used by lazy loading (#744): when a folder's children arrive — on first
-// expand, or when refreshing a parent after a mutation — they are merged into the partial tree.
-//
-// It preserves already-loaded descendant subtrees: a child folder that has already been loaded
-// (its id is in `loadedNodeIds`) keeps its existing children and only adopts the fresh name/data,
-// so refreshing a parent doesn't collapse its expanded siblings. Children new to `fresh` appear as
-// placeholders; children absent from `fresh` drop out.
-//
-// Branches that don't contain the fresh node are returned as the same objects, so references held
-// elsewhere (selection, focus, expansion) stay valid for untouched branches, and a merge whose
-// target is nowhere in the tree returns `entry` itself — callers can detect an unapplied merge
-// with a reference equality check.
-export function mergeFetchedNode<T>(
-  entry: TreeEntry<T>,
-  fresh: TreeNode<T>,
+export function mergeFetchedNodes<T>(
+  root: TreeNode<T>,
+  fetchedNodes: TreeNode<T>[],
   loadedNodeIds: string[],
-): TreeEntry<T> {
-  // Built once per merge: on an eagerly-loaded tree loadedNodeIds holds every folder id, so an
-  // array `includes` per child would make a refresh O(folders × children).
-  return mergeFetchedNodeInto(entry, fresh, new Set(loadedNodeIds));
-}
+): TreeNode<T> {
+  const pending = new Map(fetchedNodes.map((folder) => [folder.id, folder]));
+  const loaded = new Set(loadedNodeIds);
+  const detached = new Map<string, TreeNode<T>>();
 
-function mergeFetchedNodeInto<T>(
-  entry: TreeEntry<T>,
-  fresh: TreeNode<T>,
-  loadedNodeIds: ReadonlySet<string>,
-): TreeEntry<T> {
-  if (entry.id === fresh.id) {
-    // A previously-unfetched placeholder (a leaf, or a node with no children yet) is simply
-    // replaced by the freshly-loaded node.
-    if (!isTreeNode(entry)) {
-      return fresh;
-    }
-    const oldChildrenById = new Map(entry.children.map((c) => [c.id, c]));
-    const children = fresh.children.map((freshChild) => {
-      const oldChild = oldChildrenById.get(freshChild.id);
-      if (
-        oldChild &&
-        isTreeNode(oldChild) &&
-        isTreeNode(freshChild) &&
-        loadedNodeIds.has(freshChild.id)
-      ) {
-        // Keep the already-loaded subtree, but adopt the fresh name/data (e.g. after a rename).
-        return { ...oldChild, name: freshChild.name, data: freshChild.data };
+  // Capture moved subtrees before replacing either parent, so response order doesn't matter.
+  function collectDetached(folder: TreeNode<T>) {
+    const fresh = pending.get(folder.id);
+    const remaining = fresh && new Set(fresh.children.map((child) => child.id));
+    folder.children.filter(isTreeNode).forEach((child) => {
+      if (remaining && !remaining.has(child.id) && loaded.has(child.id)) {
+        detached.set(child.id, child);
       }
-      return freshChild;
+      collectDetached(child);
     });
-    return { ...fresh, children };
   }
-  if (isTreeNode(entry)) {
-    const children = entry.children.map((c) =>
-      mergeFetchedNodeInto(c, fresh, loadedNodeIds),
-    );
-    // No child changed, so the fresh node is not in this branch: keep this object's identity.
-    if (children.every((child, i) => child === entry.children[i])) {
-      return entry;
+  if (pending.size > 1) {
+    collectDetached(root);
+  }
+
+  function merge(folder: TreeNode<T>): TreeNode<T> {
+    const fresh = pending.get(folder.id);
+    if (fresh) {
+      pending.delete(folder.id);
+      const previous = new Map(
+        folder.children.map((child) => [child.id, child]),
+      );
+      return {
+        ...fresh,
+        children: fresh.children.map((child) => {
+          if (!isTreeNode(child)) {
+            return child;
+          }
+          const cached = previous.get(child.id) ?? detached.get(child.id);
+          const updated =
+            cached && isTreeNode(cached) && loaded.has(child.id)
+              ? { ...child, children: cached.children }
+              : child;
+          return pending.size ? merge(updated) : updated;
+        }),
+      };
     }
-    return { ...entry, children };
+    const children = folder.children.map((child) =>
+      pending.size && isTreeNode(child) ? merge(child) : child,
+    );
+    return children.every((child, i) => child === folder.children[i])
+      ? folder
+      : { ...folder, children };
   }
-  return entry;
+
+  return merge(root);
 }
 
 // All folder (TreeNode) ids in a tree, including `entry` itself when it is a node. Lazy loading

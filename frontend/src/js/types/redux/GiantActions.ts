@@ -25,8 +25,7 @@ export enum WorkspacesActionType {
   SET_NODE_AS_EXPANDED = "SET_NODE_AS_EXPANDED",
   SET_NODES_AS_EXPANDED = "SET_NODES_AS_EXPANDED",
   SET_NODE_AS_COLLAPSED = "SET_NODE_AS_COLLAPSED",
-  // Lazy loading (#744): merge a lazily-fetched node + its direct children into the loaded tree.
-  WORKSPACE_MERGE_NODE = "WORKSPACE_MERGE_NODE",
+  WORKSPACE_MERGE_NODES = "WORKSPACE_MERGE_NODES",
 }
 
 interface TreeNodeAction {
@@ -70,10 +69,10 @@ interface StartGetWorkspaceAction {
   type: WorkspacesActionType.WORKSPACE_GET_START;
 }
 
-// Lazy loading (#744): a node's direct children have been fetched; merge them into the tree.
-interface MergeNodeAction {
-  type: WorkspacesActionType.WORKSPACE_MERGE_NODE;
-  node: TreeEntry<WorkspaceEntry>;
+interface MergeNodesAction {
+  type: WorkspacesActionType.WORKSPACE_MERGE_NODES;
+  workspaceId: string;
+  nodes: TreeNode<WorkspaceEntry>[];
 }
 
 export type WorkspacesAction =
@@ -85,7 +84,7 @@ export type WorkspacesAction =
   | ReceiveWorkspacesMetadataAction
   | ReceiveWorkspaceAction
   | StartGetWorkspaceAction
-  | MergeNodeAction;
+  | MergeNodesAction;
 
 export enum AppActionType {
   APP_SHOW_ERROR = "APP_SHOW_ERROR",

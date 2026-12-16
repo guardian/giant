@@ -7,31 +7,53 @@ import {
   WorkspacesActionType,
 } from "../../types/redux/GiantActions";
 import { GiantState } from "../../types/redux/GiantState";
+import { isTreeNode } from "../../types/Tree";
 
-// Lazy loading (#744): fetch a node's direct children and merge them into the loaded tree. The
-// reducer's mergeFetchedNode preserves already-loaded descendant subtrees, so this is used both to
-// expand a folder for the first time and to refresh a parent after a mutation. Plumbing only — no
-// component dispatches it yet; Stage 4 uses it to refresh mutated parents, Stage 5 wires it to
-// the expand handler.
+const pendingRefreshes = new Map<string, Promise<void>>();
+
+// Fetch one folder on expand, or all affected parents together after a mutation (#744).
 export function loadWorkspaceNodeChildren(
   workspaceId: string,
-  nodeId: string,
-  nodeName: string,
-): ThunkAction<void, GiantState, null, WorkspacesAction | AppAction> {
+  folders: readonly { id: string; name: string }[],
+): ThunkAction<Promise<void>, GiantState, null, WorkspacesAction | AppAction> {
   return (dispatch) => {
-    return getWorkspaceNodeChildrenApi(workspaceId, nodeId)
-      .then((node) =>
-        dispatch({
-          type: WorkspacesActionType.WORKSPACE_MERGE_NODE,
-          node,
-        }),
-      )
-      .catch((error) =>
-        dispatch({
-          type: AppActionType.APP_SHOW_ERROR,
-          message: `Failed to load the contents of folder "${nodeName}"`,
-          error,
-        }),
+    const refresh = async () => {
+      const nodes = await Promise.all(
+        folders.map(({ id, name }) =>
+          getWorkspaceNodeChildrenApi(workspaceId, id)
+            .then((node) => {
+              if (!node || !isTreeNode(node) || node.id !== id) {
+                throw new Error(`Expected children for workspace folder ${id}`);
+              }
+              return node;
+            })
+            .catch((error: unknown) => {
+              dispatch({
+                type: AppActionType.APP_SHOW_ERROR,
+                message: `Failed to load the contents of folder "${name}"`,
+                error,
+              });
+              return null;
+            }),
+        ),
       );
+      if (nodes.length > 0 && nodes.every((node) => node !== null)) {
+        dispatch({
+          type: WorkspacesActionType.WORKSPACE_MERGE_NODES,
+          workspaceId,
+          nodes,
+        });
+      }
+    };
+
+    // Keep batches in request order, including ones that only overlap on one parent.
+    const previous = pendingRefreshes.get(workspaceId);
+    const operation = previous ? previous.then(refresh, refresh) : refresh();
+    pendingRefreshes.set(workspaceId, operation);
+    return operation.finally(() => {
+      if (pendingRefreshes.get(workspaceId) === operation) {
+        pendingRefreshes.delete(workspaceId);
+      }
+    });
   };
 }

@@ -1,11 +1,11 @@
-import { TreeNode, isTreeNode } from "../types/Tree";
+import { TreeNode } from "../types/Tree";
 import {
   WorkspacesAction,
   WorkspacesActionType,
 } from "../types/redux/GiantActions";
 import { WorkspacesState } from "../types/redux/GiantState";
 import { WorkspaceEntry } from "../types/Workspaces";
-import { collectNodeIds, mergeFetchedNode } from "../util/treeUtils";
+import { collectNodeIds, mergeFetchedNodes } from "../util/treeUtils";
 
 export default function workspaces(
   state: WorkspacesState = {
@@ -71,32 +71,25 @@ export default function workspaces(
         ),
       };
 
-    // Lazy loading (#744): a node's children have been fetched (on first expand, or to refresh a
-    // parent after a mutation). Merge them in — preserving any already-loaded descendant subtrees —
-    // and record the node as loaded so re-expanding it doesn't refetch. Expansion state is handled
-    // by the expand actions above, not here. No consumer dispatches this yet (Stages 4–5 wire it up).
-    case WorkspacesActionType.WORKSPACE_MERGE_NODE: {
-      if (!state.currentWorkspace || !isTreeNode(action.node)) {
+    case WorkspacesActionType.WORKSPACE_MERGE_NODES: {
+      if (state.currentWorkspace?.id !== action.workspaceId) {
         return state;
       }
-      const rootNode = mergeFetchedNode(
+      const rootNode = mergeFetchedNodes(
         state.currentWorkspace.rootNode,
-        action.node,
+        action.nodes,
         state.loadedNodeIds,
-      ) as TreeNode<WorkspaceEntry>;
-      // An unchanged root means the fetched node is no longer in the tree — deleted or moved
-      // while the fetch was in flight, or the workspace switched. Don't mark it loaded: ids in
-      // loadedNodeIds must only ever describe nodes whose children are really in the tree.
+      );
       if (rootNode === state.currentWorkspace.rootNode) {
         return state;
       }
-      // Record the fetched node as loaded, and forget any folder that dropped out of the tree
-      // with this merge (deleted or moved away, along with its descendants). Otherwise a folder
-      // that later comes back as an unfetched placeholder would still read as loaded: it would
-      // render empty and expanding it would never refetch.
+      // Prune after the whole batch: a folder may disappear from one parent but survive under another.
       const folderIdsInTree = new Set(collectNodeIds(rootNode));
       const loadedNodeIds = [
-        ...new Set([...state.loadedNodeIds, action.node.id]),
+        ...new Set([
+          ...state.loadedNodeIds,
+          ...action.nodes.map(({ id }) => id),
+        ]),
       ].filter((id) => folderIdsInTree.has(id));
       return {
         ...state,

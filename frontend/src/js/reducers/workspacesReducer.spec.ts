@@ -66,19 +66,25 @@ const mkState = (overrides: Partial<WorkspacesState>): WorkspacesState => ({
   ...overrides,
 });
 
-// --- lazy loading (#744): WORKSPACE_MERGE_NODE ---
+function mergeNodes(
+  state: WorkspacesState,
+  ...nodes: TreeNode<WorkspaceEntry>[]
+) {
+  return workspaces(state, {
+    type: WorkspacesActionType.WORKSPACE_MERGE_NODES,
+    workspaceId: "workspace-1",
+    nodes,
+  });
+}
 
-describe("workspacesReducer WORKSPACE_MERGE_NODE", () => {
+describe("workspacesReducer WORKSPACE_MERGE_NODES", () => {
   test("merges the fetched node into the tree and records it as loaded", () => {
     const state = mkState({
       currentWorkspace: mkWorkspace(mkFolder("root", [mkFolder("x", [])])),
       loadedNodeIds: ["root"],
     });
 
-    const next = workspaces(state, {
-      type: WorkspacesActionType.WORKSPACE_MERGE_NODE,
-      node: mkFolder("x", [mkLeaf("x1")]),
-    });
+    const next = mergeNodes(state, mkFolder("x", [mkLeaf("x1")]));
 
     const root = next.currentWorkspace?.rootNode as TreeNode<WorkspaceEntry>;
     const x = root.children[0] as TreeNode<WorkspaceEntry>;
@@ -92,10 +98,7 @@ describe("workspacesReducer WORKSPACE_MERGE_NODE", () => {
       loadedNodeIds: ["root", "x"],
     });
 
-    const next = workspaces(state, {
-      type: WorkspacesActionType.WORKSPACE_MERGE_NODE,
-      node: mkFolder("x", [mkLeaf("x1")]),
-    });
+    const next = mergeNodes(state, mkFolder("x", [mkLeaf("x1")]));
 
     expect(next.loadedNodeIds).toStrictEqual(["root", "x"]);
   });
@@ -114,10 +117,7 @@ describe("workspacesReducer WORKSPACE_MERGE_NODE", () => {
       loadedNodeIds: ["root", "x", "y", "z"],
     });
 
-    const next = workspaces(state, {
-      type: WorkspacesActionType.WORKSPACE_MERGE_NODE,
-      node: mkFolder("root", [mkFolder("z", [])]),
-    });
+    const next = mergeNodes(state, mkFolder("root", [mkFolder("z", [])]));
 
     expect(next.loadedNodeIds).toStrictEqual(["root", "z"]);
     // z was loaded and is still listed, so its subtree is kept
@@ -126,18 +126,40 @@ describe("workspacesReducer WORKSPACE_MERGE_NODE", () => {
     expect(z.children.map((c) => c.id)).toStrictEqual(["z1"]);
   });
 
+  test.each(["source", "destination"])(
+    "keeps a moved folder loaded with its subtree when %s arrives first",
+    (first) => {
+      const nested = mkFolder("nested", [mkLeaf("file")]);
+      const source = mkFolder("source", [mkFolder("moved", [nested])]);
+      const destination = mkFolder("destination", []);
+      const state = mkState({
+        currentWorkspace: mkWorkspace(mkFolder("root", [source, destination])),
+        loadedNodeIds: ["root", "source", "destination", "moved", "nested"],
+      });
+
+      const freshSource = mkFolder("source", []);
+      const freshDestination = mkFolder("destination", [mkFolder("moved", [])]);
+      const nodes =
+        first === "source"
+          ? [freshSource, freshDestination]
+          : [freshDestination, freshSource];
+      const next = mergeNodes(state, ...nodes);
+
+      expect(next.currentWorkspace?.rootNode.children).toEqual([
+        freshSource,
+        mkFolder("destination", [mkFolder("moved", [nested])]),
+      ]);
+      expect(next.loadedNodeIds).toEqual(state.loadedNodeIds);
+    },
+  );
+
   test("is a no-op when the fetched node is no longer in the tree", () => {
-    // The node was deleted or moved while the fetch was in flight, or the workspace switched:
-    // the tree must not change and — crucially — the id must not be marked as loaded.
     const state = mkState({
       currentWorkspace: mkWorkspace(mkFolder("root", [])),
       loadedNodeIds: ["root"],
     });
 
-    const next = workspaces(state, {
-      type: WorkspacesActionType.WORKSPACE_MERGE_NODE,
-      node: mkFolder("gone", [mkLeaf("g1")]),
-    });
+    const next = mergeNodes(state, mkFolder("gone", [mkLeaf("g1")]));
 
     expect(next).toBe(state);
   });
@@ -145,23 +167,21 @@ describe("workspacesReducer WORKSPACE_MERGE_NODE", () => {
   test("is a no-op when no workspace is loaded", () => {
     const state = mkState({});
 
-    const next = workspaces(state, {
-      type: WorkspacesActionType.WORKSPACE_MERGE_NODE,
-      node: mkFolder("x", []),
-    });
+    const next = mergeNodes(state, mkFolder("x", []));
 
     expect(next).toBe(state);
   });
 
-  test("is a no-op when the payload is not a folder node", () => {
+  test("ignores another workspace's response even if the folder id matches", () => {
     const state = mkState({
-      currentWorkspace: mkWorkspace(mkFolder("root", [mkLeaf("l")])),
+      currentWorkspace: mkWorkspace(mkFolder("root", [mkFolder("moved", [])])),
       loadedNodeIds: ["root"],
     });
 
     const next = workspaces(state, {
-      type: WorkspacesActionType.WORKSPACE_MERGE_NODE,
-      node: mkLeaf("l"),
+      type: WorkspacesActionType.WORKSPACE_MERGE_NODES,
+      workspaceId: "old-workspace",
+      nodes: [mkFolder("moved", [mkLeaf("old")])],
     });
 
     expect(next).toBe(state);

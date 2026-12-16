@@ -11,7 +11,7 @@ import {
   getIdsOfEntriesToMove,
   getShiftClickSelectedEntries,
   isDescendantOf,
-  mergeFetchedNode,
+  mergeFetchedNodes,
   newSelectionFromShiftClick,
   treeToOrderedEntries,
 } from "./treeUtils";
@@ -280,12 +280,12 @@ const mkNode = (
   name: string = id,
 ): TreeNode<string> => ({ id, name, data, children });
 
-describe("mergeFetchedNode", () => {
+describe("mergeFetchedNodes", () => {
   test("replaces an unfetched placeholder folder with the fetched node and its children", () => {
     const tree = mkNode("root", [mkNode("x", []), mkLeaf("l")]);
     const fresh = mkNode("x", [mkLeaf("x1"), mkLeaf("x2")]);
 
-    const result = mergeFetchedNode(tree, fresh, ["root"]) as TreeNode<string>;
+    const result = mergeFetchedNodes(tree, [fresh], ["root"]);
     const x = result.children.find((c) => c.id === "x") as TreeNode<string>;
     expect(x.children.map((c) => c.id)).toStrictEqual(["x1", "x2"]);
   });
@@ -294,8 +294,8 @@ describe("mergeFetchedNode", () => {
     const tree = mkNode("root", [mkNode("a", [mkNode("b", [])])]);
     const fresh = mkNode("b", [mkLeaf("b1")]);
 
-    const result = mergeFetchedNode(tree, fresh, ["root", "a"]);
-    const a = (result as TreeNode<string>).children[0] as TreeNode<string>;
+    const result = mergeFetchedNodes(tree, [fresh], ["root", "a"]);
+    const a = result.children[0] as TreeNode<string>;
     const b = a.children[0] as TreeNode<string>;
     expect(b.children.map((c) => c.id)).toStrictEqual(["b1"]);
   });
@@ -312,10 +312,8 @@ describe("mergeFetchedNode", () => {
       mkLeaf("l"),
     ]);
 
-    const result = mergeFetchedNode(tree, fresh, ["root", "x"]);
-    const x = (result as TreeNode<string>).children.find(
-      (c) => c.id === "x",
-    ) as TreeNode<string>;
+    const result = mergeFetchedNodes(tree, [fresh], ["root", "x"]);
+    const x = result.children.find((c) => c.id === "x") as TreeNode<string>;
     expect(x.children.map((c) => c.id)).toStrictEqual(["g"]); // subtree preserved
     expect(x.name).toBe("x-renamed"); // fresh name adopted
     expect(x.data).toBe("new-data"); // fresh data adopted
@@ -326,10 +324,8 @@ describe("mergeFetchedNode", () => {
     const fresh = mkNode("root", [mkNode("x", [])]);
 
     // x is present in the store but was never loaded, so the fresh placeholder wins
-    const result = mergeFetchedNode(tree, fresh, ["root"]);
-    const x = (result as TreeNode<string>).children.find(
-      (c) => c.id === "x",
-    ) as TreeNode<string>;
+    const result = mergeFetchedNodes(tree, [fresh], ["root"]);
+    const x = result.children.find((c) => c.id === "x") as TreeNode<string>;
     expect(x.children).toStrictEqual([]);
   });
 
@@ -337,7 +333,7 @@ describe("mergeFetchedNode", () => {
     const tree = mkNode("root", [mkLeaf("old")]);
     const fresh = mkNode("root", [mkLeaf("new")]);
 
-    const result = mergeFetchedNode(tree, fresh, ["root"]) as TreeNode<string>;
+    const result = mergeFetchedNodes(tree, [fresh], ["root"]);
     expect(result.children.map((c) => c.id)).toStrictEqual(["new"]);
   });
 
@@ -345,7 +341,7 @@ describe("mergeFetchedNode", () => {
     const tree = mkNode("root", [mkLeaf("l")]);
     const fresh = mkNode("absent", [mkLeaf("a1")]);
     // reference equality, not just structural: an unapplied merge must be detectable
-    expect(mergeFetchedNode(tree, fresh, ["root"])).toBe(tree);
+    expect(mergeFetchedNodes(tree, [fresh], ["root"])).toBe(tree);
   });
 
   test("keeps the object identity of branches the merge does not touch", () => {
@@ -353,12 +349,24 @@ describe("mergeFetchedNode", () => {
     const tree = mkNode("root", [untouched, mkNode("b", [])]);
     const fresh = mkNode("b", [mkLeaf("b1")]);
 
-    const result = mergeFetchedNode(tree, fresh, [
-      "root",
-      "a",
-    ]) as TreeNode<string>;
+    const result = mergeFetchedNodes(tree, [fresh], ["root", "a"]);
     expect(result).not.toBe(tree); // the path to b is rebuilt...
     expect(result.children[0]).toBe(untouched); // ...but a's branch is the same object
+  });
+
+  test("applies both snapshots when moving a loaded folder into its sibling", () => {
+    const moved = mkNode("moved", [mkLeaf("file")]);
+    const tree = mkNode("source", [moved, mkNode("destination", [])]);
+    const freshSource = mkNode("source", [mkNode("destination", [])]);
+    const freshDestination = mkNode("destination", [mkNode("moved", [])]);
+
+    const result = mergeFetchedNodes(
+      tree,
+      [freshDestination, freshSource],
+      ["source", "destination", "moved"],
+    );
+
+    expect(result.children).toEqual([mkNode("destination", [moved])]);
   });
 });
 
