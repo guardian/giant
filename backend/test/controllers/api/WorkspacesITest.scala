@@ -982,4 +982,81 @@ class WorkspacesITest extends AnyFunSuite
       status(controllers.workspace.getNodeAncestors(otherWorkspace.id, itemIds.f).apply(FakeRequest())) should be(404)
     }
   }
+
+  // === Root marker (issue #744, Stage 3.5) ===
+  // A workspace stores its root folder's id as rootNodeId, so finding the root is an index seek and
+  // not a scan of every node. Every test above already runs on marked workspaces, because the
+  // fixtures are created through the API. The ones below cover the marker itself, and workspaces
+  // created before it existed.
+
+  // Stand in for a workspace created before the marker existed and not yet backfilled.
+  private def removeRootNodeIdMarker(workspaceId: String): Unit = {
+    val session = neo4jTestService.neo4jDriver.session()
+    try session.run("MATCH (w:Workspace {id: $workspaceId}) REMOVE w.rootNodeId", parameters("workspaceId", workspaceId)).consume()
+    finally session.close()
+  }
+
+  test("workspace metadata carries the root node id, on the single endpoint and in the list") {
+    asUser("paul") { implicit controllers =>
+      // paulWorkspace.rootNodeId is read from the eager tree, so this is an independent check
+      getWorkspaceMetadata(paulWorkspace.id).rootNodeId should contain(paulWorkspace.rootNodeId)
+      getAllWorkspaces().find(_.id == paulWorkspace.id).value.rootNodeId should contain(paulWorkspace.rootNodeId)
+    }
+  }
+
+  test("metadata omits the root node id for a workspace with no marker") {
+    removeRootNodeIdMarker(paulWorkspace.id)
+
+    asUser("paul") { implicit controllers =>
+      getWorkspaceMetadata(paulWorkspace.id).rootNodeId should be(empty)
+      getAllWorkspaces().find(_.id == paulWorkspace.id).value.rootNodeId should be(empty)
+    }
+  }
+
+  test("rootChildren falls back to finding the root of a workspace with no marker") {
+    removeRootNodeIdMarker(paulWorkspace.id)
+
+    asUser("paul") { implicit controllers =>
+      insideNode(getWorkspaceRootChildren(paulWorkspace.id)) { root =>
+        root.id should be(paulWorkspace.rootNodeId)
+        root.children.map(_.name) should contain theSameElementsAs List("root-1.txt", "f")
+      }
+    }
+    // the fallback makes the same access check: barry can't see paul's private workspace
+    asUser("barry") { implicit controllers =>
+      status(controllers.workspace.getRootChildren(paulWorkspace.id).apply(FakeRequest())) should be(404)
+    }
+  }
+
+  test("a workspace with no marker can still be renamed") {
+    removeRootNodeIdMarker(paulWorkspace.id)
+
+    asUser("paul") { implicit controllers =>
+      status(setWorkspaceName(paulWorkspace.id, "paul-workspace-renamed")) should be(204)
+
+      val renamed = getWorkspace(paulWorkspace.id)
+      renamed.name should be("paul-workspace-renamed")
+      insideNode(renamed.rootNode) { root =>
+        root.name should be("paul-workspace-renamed")
+      }
+    }
+  }
+
+  test("an item can still be moved to the root of a workspace with no marker") {
+    asUser("paul") { implicit controllers =>
+      val unmarkedWorkspace = createWorkspace("paul-unmarked-workspace", isPublic = false)
+      removeRootNodeIdMarker(unmarkedWorkspace.id)
+
+      moveWorkspaceItemAssertingSuccess(
+        workspaceId = paulWorkspace.id,
+        itemId = itemIds.f,
+        // no new parent id, so the destination is the other workspace's root
+        newWorkspaceId = Some(unmarkedWorkspace.id)
+      )
+
+      insideNode(getWorkspace(unmarkedWorkspace.id).rootNode) { root =>
+        root.children.map(_.name) should be(List("f"))
+      }
+    }
+  }
 }

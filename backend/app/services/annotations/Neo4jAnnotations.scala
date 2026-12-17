@@ -288,40 +288,69 @@ class Neo4jAnnotations(driver: Driver, executionContext: ExecutionContext, query
       |       collect(todo)[0].note AS note,
       |       EXISTS { (:Resource { uri: child.uri })<-[:EXTRACTION_FAILURE]-(:Extractor) } AS hasFailures""".stripMargin
 
+  // The id of a workspace's root folder, for a user who may read the workspace.
+  //
+  // Workspaces created since #744 Stage 3.5 store it on the Workspace node as rootNodeId, so this is
+  // an index seek. Older workspaces have no marker until they are backfilled
+  // (scripts/neo4j/backfill-workspace-root-node-id.cypher), so for those we fall back to scanning the
+  // workspace for its parentless node, which is O(total nodes). The fallback logs every time it finds
+  // a root that way: once the backfill has run those logs should stop, and the scan can be deleted.
+  private def findRootNodeId(tx: AttemptWrappedTransaction, currentUser: String, workspaceId: String): Attempt[String] = {
+    val params = parameters("currentUser", currentUser, "id", workspaceId)
+    val notFound = NotFoundFailure(s"Root node for workspace $workspaceId not found")
+
+    tx.run(
+      List(matchAuthorisedWorkspace, "RETURN workspace.rootNodeId AS rootNodeId").mkString("\n"),
+      params
+    ).flatMap { result =>
+      result.list().asScala.headOption.map(_.get("rootNodeId").optionally(_.asString())) match {
+        case None =>
+          // The workspace does not exist, or this user may not read it.
+          Attempt.Left(notFound)
+
+        case Some(Some(rootNodeId)) =>
+          Attempt.Right(rootNodeId)
+
+        case Some(None) =>
+          tx.run(
+            List(
+              matchAuthorisedWorkspace,
+              """MATCH (workspace)<-[:PART_OF]-(rootNode :WorkspaceNode)
+                |WHERE NOT EXISTS { (rootNode)-[:PARENT]->(:WorkspaceNode) }
+                |RETURN rootNode.id AS rootNodeId""".stripMargin
+            ).mkString("\n"),
+            params
+          ).flatMap { scanResult =>
+            scanResult.list().asScala.toList.map(_.get("rootNodeId").asString()) match {
+              case Nil =>
+                Attempt.Left(notFound)
+              case rootNodeIds =>
+                logger.warn(s"Workspace $workspaceId has no rootNodeId: found its root by scanning for parentless nodes (${rootNodeIds.size} found). It needs backfilling.")
+                Attempt.Right(rootNodeIds.head)
+            }
+          }
+      }
+    }
+  }
+
   override def getWorkspaceChildren(currentUser: String, workspaceId: String, maybeNodeId: Option[String]): Attempt[TreeEntry[WorkspaceEntry]] = attemptTransaction { tx =>
-    // Select the parent by id (an index seek on the WorkspaceNode.id uniqueness constraint) for a
-    // known node, or as the parentless root otherwise. These are kept as separate predicates rather
-    // than one `parent.id = $nodeId OR NOT (parent)-[:PARENT]->()`: that OR stops the planner using
-    // the id index, so it expands every PART_OF node and filters — making even a single-folder fetch
-    // O(total). Split out, the by-id case is an index seek.
+    // The parent is always selected by id, an index seek on the WorkspaceNode.id uniqueness
+    // constraint. With no node id given the parent is the workspace root, whose id comes from
+    // findRootNodeId. Matching the root inline instead, as `parent.id = $nodeId OR NOT
+    // (parent)-[:PARENT]->()`, would stop the planner using the id index: it would expand every
+    // PART_OF node and filter, making even a single-folder fetch O(total).
     //
-    // Finding the root still scans (a NOT-EXISTS predicate can't use an index), so the first-paint
-    // root load is O(total). Deferred for now — the POC measured ~2s on a 101k-item workspace,
-    // acceptable versus the eager path it replaces — but a rootNodeId marker on the Workspace node
-    // would make this an index seek too (see #744).
     // The type filter rejects file nodes: only folders have children, and without it a file id
     // would come back disguised as an empty folder (buildLazyParentNode builds folder-shaped data).
-    val parentSelection = maybeNodeId match {
-      case Some(_) =>
-        "MATCH (workspace)<-[:PART_OF]-(parent :WorkspaceNode) WHERE parent.id = $nodeId AND parent.type = 'folder'"
-      case None =>
-        "MATCH (workspace)<-[:PART_OF]-(parent :WorkspaceNode) WHERE NOT (parent)-[:PARENT]->(:WorkspaceNode)"
-    }
-
     val query = List(
       matchAuthorisedWorkspace,
-      parentSelection,
+      "MATCH (workspace)<-[:PART_OF]-(parent :WorkspaceNode) WHERE parent.id = $nodeId AND parent.type = 'folder'",
       childrenWithStatusClause
     ).mkString("\n")
 
-    tx.run(
-      query,
-      parameters(
-        "currentUser", currentUser,
-        "id", workspaceId,
-        "nodeId", maybeNodeId.orNull
-      )
-    ).flatMap { summary =>
+    maybeNodeId.fold(findRootNodeId(tx, currentUser, workspaceId))(Attempt.Right(_)).flatMap { nodeId =>
+      tx.run(query, parameters("currentUser", currentUser, "id", workspaceId, "nodeId", nodeId))
+    }.flatMap { summary =>
       summary.list().asScala.toList match {
         case Nil =>
           Attempt.Left(NotFoundFailure(s"Folder ${maybeNodeId.getOrElse("<root>")} not found in workspace $workspaceId"))
@@ -480,7 +509,7 @@ class Neo4jAnnotations(driver: Driver, executionContext: ExecutionContext, query
     tx.run(
       """
         |MATCH (u: User {username: $username})
-        |CREATE (w: Workspace {id: $id, name: $name, isPublic: $isPublic, tagColor: $tagColor})
+        |CREATE (w: Workspace {id: $id, name: $name, isPublic: $isPublic, tagColor: $tagColor, rootNodeId: $rootFolderId})
         |CREATE (w)<-[:CREATED]-(u)
         |CREATE (w)<-[:FOLLOWING]-(u)
         |CREATE (w)<-[:OWNS]-(u)
@@ -557,20 +586,22 @@ class Neo4jAnnotations(driver: Driver, executionContext: ExecutionContext, query
   }
 
   override def updateWorkspaceName(currentUser: String, id: String, name: String): Attempt[Unit] = attemptTransaction { tx =>
-    tx.run(
-      """
-        |MATCH (rootNode :WorkspaceNode)-[:PART_OF]->(workspace :Workspace {id: $workspaceId})<-[:OWNS]-(owner :User {username: $username})
-        |   WHERE NOT EXISTS { (rootNode)-[:PARENT]->(:WorkspaceNode) }
-        |
-        |SET workspace.name = $name
-        |SET rootNode.name = $name
-      """.stripMargin,
-      parameters(
-        "workspaceId", id,
-        "name", name,
-        "username", currentUser
+    findRootNodeId(tx, currentUser, id).flatMap { rootNodeId =>
+      tx.run(
+        """
+          |MATCH (rootNode :WorkspaceNode {id: $rootNodeId})-[:PART_OF]->(workspace :Workspace {id: $workspaceId})<-[:OWNS]-(owner :User {username: $username})
+          |
+          |SET workspace.name = $name
+          |SET rootNode.name = $name
+        """.stripMargin,
+        parameters(
+          "workspaceId", id,
+          "rootNodeId", rootNodeId,
+          "name", name,
+          "username", currentUser
+        )
       )
-    ).map(_.consume()).flatMap {
+    }.map(_.consume()).flatMap {
       case r if r.counters().propertiesSet() != 2 =>
         Attempt.Left(IllegalStateFailure(s"Error when updating workspace name, unexpected properties set ${r.counters().propertiesSet()}"))
       case _ =>
@@ -760,27 +791,10 @@ class Neo4jAnnotations(driver: Driver, executionContext: ExecutionContext, query
     }
   }
 
+  // The destination for a copy or move that names a workspace but no folder. The write that follows
+  // makes its own access check.
   private def getWorkspaceRootNodeId(currentUser: String, workspaceId: String): Attempt[String] = attemptTransaction { tx =>
-    tx.run(
-      """
-        |MATCH (rootNode :WorkspaceNode)-[:PART_OF]->(workspace :Workspace {id: $workspaceId})
-        |  WHERE ((:User { username: $currentUser })-[:FOLLOWING]->(workspace) OR workspace.isPublic)
-        |    AND NOT EXISTS { (rootNode)-[:PARENT]->(:WorkspaceNode) }
-        |RETURN rootNode
-        |""".stripMargin,
-      parameters(
-        "workspaceId", workspaceId,
-        "currentUser", currentUser
-      )
-    ).flatMap { summary =>
-      summary.list().asScala.hasKeyOrFailure(
-        "rootNode",
-        NotFoundFailure(s"Root node for workspace $workspaceId not found")
-      ).map { r =>
-        val rootNode = r.head.get("rootNode")
-        rootNode.get("id").asString
-      }
-    }
+    findRootNodeId(tx, currentUser, workspaceId)
   }
 
   def getCopyDestination(user: String, workspaceId: String, newWorkspaceId: Option[String], newParentId: Option[String]): Attempt[CopyDestination] = {
