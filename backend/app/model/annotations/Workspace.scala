@@ -166,7 +166,11 @@ case class WorkspaceMetadata(id: String,
                              // Total count of WorkspaceNodes in the workspace.
                              // Optional because some metadata fetches (e.g. blob → workspace lookup)
                              // don't need the count and skip the aggregation.
-                             nodeCount: Option[Long] = None
+                             nodeCount: Option[Long] = None,
+                             // The id of the workspace's root folder, as stored on the Workspace node.
+                             // Absent for a workspace created before the marker existed and not yet
+                             // backfilled (#744 Stage 3.5): load its root through rootChildren.
+                             rootNodeId: Option[String] = None
 )
 
 object WorkspaceMetadata {
@@ -182,7 +186,8 @@ object WorkspaceMetadata {
       creator.toPartial,
       owner.toPartial,
       followers.map(_.toPartial),
-      nodeCount
+      nodeCount,
+      v.get("rootNodeId").optionally(_.asString())
     )
   }
 }
