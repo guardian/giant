@@ -211,6 +211,8 @@ lazy val backend = (project in file("backend"))
     ),
     libraryDependencies ++= Seq(
       ws,
+      "com.google.apis" % "google-api-services-sheets" % "v4-rev20261202-2.9.4",
+      "com.google.auth" % "google-auth-library-oauth2-http" % "1.60.0",
       "commons-codec" % "commons-codec" % "1.23.0",
       "org.bouncycastle" % "bcprov-jdk18on" % "1.87",
       // required by tikka, used to be part of bcprov-jdk15on, pulled out into a separate library from 1.69 onwards

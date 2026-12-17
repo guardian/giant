@@ -86,6 +86,12 @@ case class TranslationConfig(
                             targetLanguage: String
                             )
 
+case class VideoVerifierConfig(
+  spreadsheetId: String,
+  serviceAccountJson: String,
+  categories: List[String]
+)
+
 case class TranscribeConfig(
                              whisperModelFilename: String,
                              transcriptionServiceQueueUrl: String,
@@ -222,7 +228,8 @@ case class Config(
                    transcribe: TranscribeConfig,
                    remoteIngest: RemoteIngestConfig,
                    sqs: SQSConfig,
-                   translation: TranslationConfig
+                   translation: TranslationConfig,
+                   videoVerifier: Option[VideoVerifierConfig] = None
 )
 
 object Config {

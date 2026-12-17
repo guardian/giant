@@ -108,6 +108,10 @@ PUT           /api/users/:username/register                                 cont
 
 GET           /api/currentUser/permissions                                  controllers.api.Users.getMyPermissions()
 
+POST          /api/video-verifier/fetch                                     controllers.api.VideoVerifier.fetchVideosToVerify()
+GET           /api/video-verifier/assignments                               controllers.api.VideoVerifier.getAssignments()
+POST          /api/video-verifier/responses                                 controllers.api.VideoVerifier.postResponse()
+
 + NOCSRF
 POST          /api/auth/token                                               controllers.api.Authentication.token()
 DELETE        /api/auth/token                                               controllers.api.Authentication.invalidateExistingTokens()

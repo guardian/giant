@@ -1,62 +1,73 @@
 package controllers.api
 
-
 import software.amazon.awssdk.services.s3.presigner.S3Presigner
 import software.amazon.awssdk.services.s3.presigner.model.GetObjectPresignRequest
 import software.amazon.awssdk.services.s3.model.GetObjectRequest
-import software.amazon.awssdk.regions.Region
 import play.api.libs.json._
-import play.api.mvc.Action
-import utils.attempt.Attempt
+import play.api.mvc.{Action, AnyContent, Result}
+import services.{VideoVerificationResponse, VideoVerificationService}
+import utils.attempt.{Attempt, MissingPermissionFailure}
 import utils.controller.{AuthApiController, AuthControllerComponents}
-import utils.{AwsCredentials, Logging}
 
 import java.time.Duration
 
 case class InputItem(
   bucket: String,
   key: String,
-  ageRangeMin: Int,
-  ageRangeMax: Int,
 )
 
-class VideoVerifier(override val controllerComponents: AuthControllerComponents)
-  extends AuthApiController with Logging {
+class VideoVerifier(
+  override val controllerComponents: AuthControllerComponents,
+  presigner: S3Presigner,
+  verificationService: () => Attempt[Option[VideoVerificationService]]
+) extends AuthApiController {
 
   private implicit val format: Format[InputItem] = Json.format[InputItem]
 
-  // FIXME the route pointing to this has been removed for now,
-  //  but should we re-enable it, then we ought to have more guards (than just the IAM role in investigations-platform)
-  //  to allow-list bucket and key prefixes that can be requested via this endpoint, otherwise anyone with access
-  //  to the API could get a signed URL for any object in any bucket that giant frontend has access to
+  private def withVerificationService(f: VideoVerificationService => Attempt[Result]): Attempt[Result] =
+    verificationService().flatMap { service =>
+      service.fold[Attempt[Result]](
+        Attempt.Right(ServiceUnavailable(Json.obj("error" -> "Video verifier spreadsheet is not configured")))
+      )(f)
+    }
+
+  def getAssignments(): Action[AnyContent] = ApiAction.attempt { req =>
+    withVerificationService { service =>
+      service.getAssignments(req.user.username).map { items =>
+        Ok(Json.obj("assignments" -> items, "categories" -> service.allowedCategories))
+      }
+    }
+  }
+
+  def postResponse(): Action[VideoVerificationResponse] = ApiAction.attempt(parse.json[VideoVerificationResponse]) { req =>
+    withVerificationService(_.saveResponse(req.user.username, req.body).map(_ => NoContent))
+  }
+
   def fetchVideosToVerify(): Action[List[InputItem]] = ApiAction.attempt(parse.json[List[InputItem]]) { req =>
-    Attempt.Right(
-      Ok(
-        Json.toJson(
-          req.body.map {
-            case InputItem(bucket, key, _, _) => {
-              val presigner = S3Presigner.builder()
-                .region(Region.of("us-east-1"))
-                .credentialsProvider(AwsCredentials.credentialsV2())
-                .build()
+    if (req.body.exists(_.bucket != "investigations-data-dev")) {
+      Attempt.Left(MissingPermissionFailure("Video verifier only supports the investigations-data-dev bucket"))
+    } else {
+      Attempt.catchNonFatalBlasé {
+        Ok(
+          Json.toJson(
+            req.body.map {
+              case InputItem(bucket, key) =>
+                val getObjectRequest = GetObjectRequest.builder()
+                  .bucket(bucket)
+                  .key(key)
+                  .build()
 
-              val getObjectRequest = GetObjectRequest.builder()
-                .bucket(bucket)
-                .key(key)
-                .build()
+                val presignRequest = GetObjectPresignRequest.builder()
+                  .signatureDuration(Duration.ofHours(1))
+                  .getObjectRequest(getObjectRequest)
+                  .build()
 
-              val presignRequest = GetObjectPresignRequest.builder()
-                .signatureDuration(Duration.ofHours(1))
-                .getObjectRequest(getObjectRequest)
-                .build()
-
-              val presignedRequest = presigner.presignGetObject(presignRequest)
-              s"$bucket/$key" -> presignedRequest.url().toString
-            }
-          }.toMap
+                val presignedRequest = presigner.presignGetObject(presignRequest)
+                s"$bucket/$key" -> presignedRequest.url().toString
+            }.toMap
+          )
         )
-      ).withHeaders("X-UserEmail" -> req.user.username)
-    )
-
+      }
+    }
   }
 }
