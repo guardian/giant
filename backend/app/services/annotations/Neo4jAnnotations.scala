@@ -295,17 +295,25 @@ class Neo4jAnnotations(driver: Driver, executionContext: ExecutionContext, query
   // (scripts/neo4j/backfill-workspace-root-node-id.cypher), so for those we fall back to scanning the
   // workspace for its parentless node, which is O(total nodes). The fallback logs every time it finds
   // a root that way: once the backfill has run those logs should stop, and the scan can be deleted.
-  private def findRootNodeId(tx: AttemptWrappedTransaction, currentUser: String, workspaceId: String): Attempt[String] = {
+  private def findRootNodeId(tx: AttemptWrappedTransaction, currentUser: String, workspaceId: String, allowAmbiguousRead: Boolean = false): Attempt[String] = {
     val params = parameters("currentUser", currentUser, "id", workspaceId)
     val notFound = NotFoundFailure(s"Root node for workspace $workspaceId not found")
 
     tx.run(
-      List(matchAuthorisedWorkspace, "RETURN workspace.rootNodeId AS rootNodeId").mkString("\n"),
+      List(
+        matchAuthorisedWorkspace,
+        """WITH workspace, workspace.rootNodeId AS rootNodeId
+          |WHERE rootNodeId IS NULL OR EXISTS {
+          |  MATCH (root:WorkspaceNode {id: rootNodeId, type: 'folder'})-[:PART_OF]->(workspace)
+          |  WHERE NOT EXISTS { (root)-[:PARENT]->(:WorkspaceNode) }
+          |}
+          |RETURN rootNodeId""".stripMargin
+      ).mkString("\n"),
       params
     ).flatMap { result =>
       result.list().asScala.headOption.map(_.get("rootNodeId").optionally(_.asString())) match {
         case None =>
-          // The workspace does not exist, or this user may not read it.
+          // Missing or inaccessible workspace, or a marker that no longer identifies a root.
           Attempt.Left(notFound)
 
         case Some(Some(rootNodeId)) =>
@@ -317,16 +325,23 @@ class Neo4jAnnotations(driver: Driver, executionContext: ExecutionContext, query
               matchAuthorisedWorkspace,
               """MATCH (workspace)<-[:PART_OF]-(rootNode :WorkspaceNode)
                 |WHERE NOT EXISTS { (rootNode)-[:PARENT]->(:WorkspaceNode) }
-                |RETURN rootNode.id AS rootNodeId""".stripMargin
+                |RETURN count(DISTINCT rootNode) AS rootCount,
+                |       collect(CASE WHEN rootNode.type = 'folder' THEN rootNode.id END)[0] AS rootNodeId""".stripMargin
             ).mkString("\n"),
             params
           ).flatMap { scanResult =>
-            scanResult.list().asScala.toList.map(_.get("rootNodeId").asString()) match {
-              case Nil =>
-                Attempt.Left(notFound)
-              case rootNodeIds =>
-                logger.warn(s"Workspace $workspaceId has no rootNodeId: found its root by scanning for parentless nodes (${rootNodeIds.size} found). It needs backfilling.")
-                Attempt.Right(rootNodeIds.head)
+            val row = scanResult.single()
+            val rootCount = row.get("rootCount").asLong()
+            // Preserve legacy reads, but never pick an arbitrary folder for rename, copy or move.
+            if (rootCount > 1 && !allowAmbiguousRead) {
+              Attempt.Left(IllegalStateFailure(s"Workspace $workspaceId has $rootCount parentless nodes; cannot determine its root"))
+            } else {
+              row.get("rootNodeId").optionally(_.asString()) match {
+                case None => Attempt.Left(notFound)
+                case Some(rootNodeId) =>
+                  logger.warn(s"Workspace $workspaceId has no rootNodeId: found its root by scanning for parentless nodes ($rootCount found).")
+                  Attempt.Right(rootNodeId)
+              }
             }
           }
       }
@@ -348,7 +363,7 @@ class Neo4jAnnotations(driver: Driver, executionContext: ExecutionContext, query
       childrenWithStatusClause
     ).mkString("\n")
 
-    maybeNodeId.fold(findRootNodeId(tx, currentUser, workspaceId))(Attempt.Right(_)).flatMap { nodeId =>
+    maybeNodeId.fold(findRootNodeId(tx, currentUser, workspaceId, allowAmbiguousRead = true))(Attempt.Right(_)).flatMap { nodeId =>
       tx.run(query, parameters("currentUser", currentUser, "id", workspaceId, "nodeId", nodeId))
     }.flatMap { summary =>
       summary.list().asScala.toList match {

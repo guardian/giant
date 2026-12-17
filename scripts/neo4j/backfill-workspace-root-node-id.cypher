@@ -13,8 +13,7 @@
 //
 // What it does:
 //   - Sets one property on each Workspace node that lacks it. Nothing else is written.
-//   - Only where the workspace has exactly one parentless node. A workspace with none, or with
-//     several, is left alone: the application keeps finding its root by scanning, and logs that.
+//   - Only where the sole parentless node is a folder with an id. Investigate other cases by hand.
 //   - Safe to re-run: marked workspaces are skipped, so a second run changes nothing.
 //   - Commits every 20 workspaces, so it can be interrupted and resumed.
 //
@@ -28,7 +27,8 @@ WHERE workspace.rootNodeId IS NULL
 CALL (workspace) {
   MATCH (workspace)<-[:PART_OF]-(root:WorkspaceNode)
   WHERE NOT EXISTS { (root)-[:PARENT]->(:WorkspaceNode) }
-  WITH workspace, collect(root.id) AS rootIds
-  WHERE size(rootIds) = 1
-  SET workspace.rootNodeId = rootIds[0]
+  // Collect nodes, not ids: collect(root.id) would silently drop roots with a missing id.
+  WITH workspace, collect(DISTINCT root) AS roots
+  WHERE size(roots) = 1 AND roots[0].type = 'folder' AND roots[0].id IS NOT NULL
+  SET workspace.rootNodeId = roots[0].id
 } IN TRANSACTIONS OF 20 ROWS;

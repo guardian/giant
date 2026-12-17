@@ -16,8 +16,10 @@ import test.PlayHelpers.status
 import test.integration.Helpers._
 import test.integration._
 
+import java.nio.file.{Files, Path}
 import java.util.concurrent.TimeUnit
 import scala.concurrent.ExecutionContext
+import scala.util.Using
 
 class WorkspacesITest extends AnyFunSuite
   with TestContainersForAll
@@ -1057,6 +1059,79 @@ class WorkspacesITest extends AnyFunSuite
       insideNode(getWorkspace(unmarkedWorkspace.id).rootNode) { root =>
         root.children.map(_.name) should be(List("f"))
       }
+    }
+  }
+
+  test("an ambiguous unmarked workspace remains readable but cannot be renamed or used as a root destination") {
+    removeRootNodeIdMarker(paulWorkspace.id)
+    Using.resource(neo4jTestService.neo4jDriver.session()) { session =>
+      session.run(
+        "MATCH (w:Workspace {id: $id}) CREATE (w)<-[:PART_OF]-(:WorkspaceNode {type: 'folder'})",
+        parameters("id", paulWorkspace.id)
+      ).consume()
+    }
+
+    asUser("paul") { implicit controllers =>
+      getWorkspaceRootChildren(paulWorkspace.id).id should be(paulWorkspace.rootNodeId)
+      status(setWorkspaceName(paulWorkspace.id, "wrong-name")) should be(500)
+      getWorkspaceMetadata(paulWorkspace.id).name should be(paulWorkspace.name)
+
+      val source = createWorkspace("source", isPublic = false)
+      val folder = createWorkspaceFolderAssertingSuccess(source.id, source.rootNodeId, "to-move")
+      status(moveWorkspaceItem(source.id, folder, newWorkspaceId = Some(paulWorkspace.id))) should be(500)
+      insideNode(getWorkspaceRootChildren(source.id)) { root =>
+        root.children.map(_.id) should be(List(folder))
+      }
+    }
+  }
+
+  test("a marker pointing at a child folder cannot redirect a root read or rename") {
+    Using.resource(neo4jTestService.neo4jDriver.session()) { session =>
+      session.run(
+        "MATCH (w:Workspace {id: $id}) SET w.rootNodeId = $child",
+        parameters("id", paulWorkspace.id, "child", itemIds.f)
+      ).consume()
+    }
+
+    asUser("paul") { implicit controllers =>
+      status(controllers.workspace.getRootChildren(paulWorkspace.id).apply(FakeRequest())) should be(404)
+      status(setWorkspaceName(paulWorkspace.id, "wrong-name")) should be(404)
+      assertUnchangedPaulWorkspace(getWorkspace(paulWorkspace.id))
+    }
+  }
+
+  test("the root audit and backfill agree on malformed workspaces and only mark a sole folder with an id") {
+    val scripts = Path.of("..", "scripts", "neo4j")
+    val audit = Files.readString(scripts.resolve("audit-workspace-root-node-id.cypher"))
+    val backfill = Files.readString(scripts.resolve("backfill-workspace-root-node-id.cypher"))
+    removeRootNodeIdMarker(paulWorkspace.id)
+
+    Using.resource(neo4jTestService.neo4jDriver.session()) { session =>
+      session.run(
+        """CREATE (:Workspace {id: 'file'})<-[:PART_OF]-(:WorkspaceNode {type: 'file', id: 'file-root'}),
+          |       (:Workspace {id: 'missing-id'})<-[:PART_OF]-(:WorkspaceNode {type: 'folder'}),
+          |       (two:Workspace {id: 'two'})<-[:PART_OF]-(:WorkspaceNode {type: 'folder', id: 'first'}),
+          |       (two)<-[:PART_OF]-(:WorkspaceNode {type: 'folder'}),
+          |       (stale:Workspace {id: 'stale', rootNodeId: 'child'})<-[:PART_OF]-(root:WorkspaceNode {type: 'folder', id: 'real'}),
+          |       (stale)<-[:PART_OF]-(child:WorkspaceNode {type: 'folder', id: 'child'})-[:PARENT]->(root)
+          |""".stripMargin
+      ).consume()
+
+      val before = session.run(audit).single()
+      before.get("unmarkedWithOneRoot").asLong() should be(1L)
+      before.get("unmarkedWithInvalidRoot").asLong() should be(2L)
+      before.get("unmarkedWithSeveralRoots").asLong() should be(1L)
+      before.get("markedButRootInvalid").asLong() should be(1L)
+
+      session.run(backfill).consume().counters().propertiesSet() should be(1)
+      session.run(backfill).consume().counters().propertiesSet() should be(0)
+      val after = session.run(audit).single()
+      after.get("unmarkedWithOneRoot").asLong() should be(0L)
+      after.get("marked").asLong() should be(2L)
+      after.get("markedButRootInvalid").asLong() should be(1L)
+    }
+    asUser("paul") { implicit controllers =>
+      getWorkspaceMetadata(paulWorkspace.id).rootNodeId should contain(paulWorkspace.rootNodeId)
     }
   }
 }
