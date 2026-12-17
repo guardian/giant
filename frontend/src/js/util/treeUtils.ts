@@ -149,3 +149,70 @@ export function newSelectionFromShiftClick<T>(
     ...newShiftClickSelectedEntries,
   ];
 }
+
+export function mergeFetchedNodes<T>(
+  root: TreeNode<T>,
+  fetchedNodes: TreeNode<T>[],
+  loadedNodeIds: string[],
+): TreeNode<T> {
+  const pending = new Map(fetchedNodes.map((folder) => [folder.id, folder]));
+  const loaded = new Set(loadedNodeIds);
+  const detached = new Map<string, TreeNode<T>>();
+
+  // Capture moved subtrees before replacing either parent, so response order doesn't matter.
+  function collectDetached(folder: TreeNode<T>) {
+    const fresh = pending.get(folder.id);
+    const remaining = fresh && new Set(fresh.children.map((child) => child.id));
+    folder.children.filter(isTreeNode).forEach((child) => {
+      if (remaining && !remaining.has(child.id) && loaded.has(child.id)) {
+        detached.set(child.id, child);
+      }
+      collectDetached(child);
+    });
+  }
+  if (pending.size > 1) {
+    collectDetached(root);
+  }
+
+  function merge(folder: TreeNode<T>): TreeNode<T> {
+    const fresh = pending.get(folder.id);
+    if (fresh) {
+      pending.delete(folder.id);
+      const previous = new Map(
+        folder.children.map((child) => [child.id, child]),
+      );
+      return {
+        ...fresh,
+        children: fresh.children.map((child) => {
+          if (!isTreeNode(child)) {
+            return child;
+          }
+          const cached = previous.get(child.id) ?? detached.get(child.id);
+          const updated =
+            cached && isTreeNode(cached) && loaded.has(child.id)
+              ? { ...child, children: cached.children }
+              : child;
+          return pending.size ? merge(updated) : updated;
+        }),
+      };
+    }
+    const children = folder.children.map((child) =>
+      pending.size && isTreeNode(child) ? merge(child) : child,
+    );
+    return children.every((child, i) => child === folder.children[i])
+      ? folder
+      : { ...folder, children };
+  }
+
+  return merge(root);
+}
+
+// All folder (TreeNode) ids in a tree, including `entry` itself when it is a node. Lazy loading
+// (#744) uses this on the initial eager load to mark every folder as already loaded: the whole
+// tree is present on that path, so re-expanding a folder never needs a fetch.
+export function collectNodeIds<T>(entry: TreeEntry<T>): string[] {
+  if (!isTreeNode(entry)) {
+    return [];
+  }
+  return [entry.id, ...entry.children.flatMap(collectNodeIds)];
+}

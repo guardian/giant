@@ -25,6 +25,7 @@ export enum WorkspacesActionType {
   SET_NODE_AS_EXPANDED = "SET_NODE_AS_EXPANDED",
   SET_NODES_AS_EXPANDED = "SET_NODES_AS_EXPANDED",
   SET_NODE_AS_COLLAPSED = "SET_NODE_AS_COLLAPSED",
+  WORKSPACE_MERGE_NODES = "WORKSPACE_MERGE_NODES",
 }
 
 interface TreeNodeAction {
@@ -68,6 +69,12 @@ interface StartGetWorkspaceAction {
   type: WorkspacesActionType.WORKSPACE_GET_START;
 }
 
+interface MergeNodesAction {
+  type: WorkspacesActionType.WORKSPACE_MERGE_NODES;
+  workspaceId: string;
+  nodes: TreeNode<WorkspaceEntry>[];
+}
+
 export type WorkspacesAction =
   | TreeNodeAction
   | TreeNodesAction
@@ -76,7 +83,8 @@ export type WorkspacesAction =
   | EntryBeingRenamedAction
   | ReceiveWorkspacesMetadataAction
   | ReceiveWorkspaceAction
-  | StartGetWorkspaceAction;
+  | StartGetWorkspaceAction
+  | MergeNodesAction;
 
 export enum AppActionType {
   APP_SHOW_ERROR = "APP_SHOW_ERROR",

@@ -5,6 +5,7 @@ import {
 } from "../types/redux/GiantActions";
 import { WorkspacesState } from "../types/redux/GiantState";
 import { WorkspaceEntry } from "../types/Workspaces";
+import { collectNodeIds, mergeFetchedNodes } from "../util/treeUtils";
 
 export default function workspaces(
   state: WorkspacesState = {
@@ -16,6 +17,7 @@ export default function workspaces(
     focusedEntry: null,
     expandedNodes: [],
     entryBeingRenamed: null,
+    loadedNodeIds: [],
   },
   action: WorkspacesAction,
 ): WorkspacesState {
@@ -32,6 +34,11 @@ export default function workspaces(
         currentWorkspace: action.workspace,
         isGettingWorkspace: false,
         currentWorkspaceLastRefreshedAt: new Date(),
+        // The eager load returns the whole tree, so every folder is loaded. Lazy loading
+        // (Stage 5) will instead record only the levels it has actually fetched.
+        loadedNodeIds: action.workspace
+          ? collectNodeIds(action.workspace.rootNode)
+          : [],
       };
     }
 
@@ -63,6 +70,33 @@ export default function workspaces(
           [],
         ),
       };
+
+    case WorkspacesActionType.WORKSPACE_MERGE_NODES: {
+      if (state.currentWorkspace?.id !== action.workspaceId) {
+        return state;
+      }
+      const rootNode = mergeFetchedNodes(
+        state.currentWorkspace.rootNode,
+        action.nodes,
+        state.loadedNodeIds,
+      );
+      if (rootNode === state.currentWorkspace.rootNode) {
+        return state;
+      }
+      // Prune after the whole batch: a folder may disappear from one parent but survive under another.
+      const folderIdsInTree = new Set(collectNodeIds(rootNode));
+      const loadedNodeIds = [
+        ...new Set([
+          ...state.loadedNodeIds,
+          ...action.nodes.map(({ id }) => id),
+        ]),
+      ].filter((id) => folderIdsInTree.has(id));
+      return {
+        ...state,
+        currentWorkspace: { ...state.currentWorkspace, rootNode },
+        loadedNodeIds,
+      };
+    }
 
     default:
       return state;
