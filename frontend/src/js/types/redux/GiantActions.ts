@@ -19,6 +19,7 @@ export enum WorkspacesActionType {
   WORKSPACES_METADATA_GET_RECEIVE = "WORKSPACES_METADATA_GET_RECEIVE",
   WORKSPACE_GET_START = "WORKSPACE_GET_START",
   WORKSPACE_GET_RECEIVE = "WORKSPACE_GET_RECEIVE",
+  WORKSPACE_METADATA_RECEIVE = "WORKSPACE_METADATA_RECEIVE",
   SET_SELECTED_ENTRIES = "SET_SELECTED_ENTRIES",
   SET_FOCUSED_ENTRY = "SET_FOCUSED_ENTRY",
   SET_ENTRY_BEING_RENAMED = "SET_ENTRY_BEING_RENAMED",
@@ -69,6 +70,11 @@ interface StartGetWorkspaceAction {
   type: WorkspacesActionType.WORKSPACE_GET_START;
 }
 
+interface ReceiveWorkspaceMetadataAction {
+  type: WorkspacesActionType.WORKSPACE_METADATA_RECEIVE;
+  metadata: WorkspaceMetadata;
+}
+
 interface MergeNodesAction {
   type: WorkspacesActionType.WORKSPACE_MERGE_NODES;
   workspaceId: string;
@@ -83,6 +89,7 @@ export type WorkspacesAction =
   | EntryBeingRenamedAction
   | ReceiveWorkspacesMetadataAction
   | ReceiveWorkspaceAction
+  | ReceiveWorkspaceMetadataAction
   | StartGetWorkspaceAction
   | MergeNodesAction;
 

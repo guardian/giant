@@ -56,6 +56,10 @@ export function getWorkspacesMetadata(): Promise<WorkspaceMetadata[]> {
   return authFetch("/api/workspaces").then((res) => res.json());
 }
 
+export function getWorkspaceMetadata(id: string): Promise<WorkspaceMetadata> {
+  return authFetch(`/api/workspaces/${id}/metadata`).then((res) => res.json());
+}
+
 export function getWorkspace(id: string) {
   return authFetch(`/api/workspaces/${id}`).then((res) => res.json());
 }

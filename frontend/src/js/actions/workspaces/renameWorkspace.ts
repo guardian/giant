@@ -7,7 +7,7 @@ import {
   WorkspacesAction,
 } from "../../types/redux/GiantActions";
 import { GiantState } from "../../types/redux/GiantState";
-import { getWorkspace } from "./getWorkspace";
+import { refreshWorkspaceMetadata } from "./refreshWorkspaceMetadata";
 
 export function renameWorkspace(
   id: string,
@@ -22,7 +22,7 @@ export function renameWorkspace(
         // so we need to refresh it. It's also in the workspacesMetadata state, but we don't want to
         // search through that array to find the current workspace: currentWorkspace should always
         // be the canonical source of info for that.
-        dispatch(getWorkspace(id));
+        dispatch(refreshWorkspaceMetadata(id));
       })
       .catch((error) => dispatch(errorUpdatingWorkspaceMetadata(error)));
   };

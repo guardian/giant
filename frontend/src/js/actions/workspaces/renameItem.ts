@@ -1,5 +1,6 @@
 import { renameItem as renameItemApi } from "../../services/WorkspaceApi";
-import { getWorkspace } from "./getWorkspace";
+import { findParentNode } from "../../util/workspaceUtils";
+import { refreshWorkspaceFolders } from "./refreshWorkspaceFolders";
 import { ThunkAction } from "redux-thunk";
 import { GiantState } from "../../types/redux/GiantState";
 import {
@@ -13,10 +14,15 @@ export function renameItem(
   itemId: string,
   name: string,
 ): ThunkAction<void, GiantState, null, WorkspacesAction | AppAction> {
-  return (dispatch) => {
+  return (dispatch, getState) => {
     return renameItemApi(workspaceId, itemId, name)
       .then(() => {
-        dispatch(getWorkspace(workspaceId));
+        // A rename changes one row of the item's parent folder, so refresh that folder only.
+        const root = getState().workspaces.currentWorkspace?.rootNode;
+        const parent = root && findParentNode(root, itemId);
+        return dispatch(
+          refreshWorkspaceFolders(workspaceId, parent ? [parent.id] : []),
+        );
       })
       .catch((error) => dispatch(errorRenamingItem(error)));
   };

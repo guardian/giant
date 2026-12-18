@@ -8,6 +8,7 @@ import {
 } from "../../types/redux/GiantActions";
 import { GiantState } from "../../types/redux/GiantState";
 import { isTreeNode } from "../../types/Tree";
+import { supersedeWorkspaceFetchInProgress } from "./getWorkspace";
 
 const pendingRefreshes = new Map<string, Promise<void>>();
 
@@ -43,6 +44,7 @@ export function loadWorkspaceNodeChildren(
           workspaceId,
           nodes,
         });
+        supersedeWorkspaceFetchInProgress(workspaceId);
       }
     };
 
