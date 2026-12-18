@@ -17,7 +17,7 @@ export function loadWorkspaceNodeChildren(
   workspaceId: string,
   folders: readonly { id: string; name: string }[],
 ): ThunkAction<Promise<void>, GiantState, null, WorkspacesAction | AppAction> {
-  return (dispatch) => {
+  return (dispatch, getState) => {
     const refresh = async () => {
       const nodes = await Promise.all(
         folders.map(({ id, name }) =>
@@ -44,7 +44,11 @@ export function loadWorkspaceNodeChildren(
           workspaceId,
           nodes,
         });
-        supersedeWorkspaceFetchInProgress(workspaceId);
+        // Only when the merge had a tree to land in. While a workspace is still loading, the
+        // whole-tree fetch in flight is what will show it, and dropping that would load it twice.
+        if (getState().workspaces.currentWorkspace?.id === workspaceId) {
+          supersedeWorkspaceFetchInProgress(workspaceId);
+        }
       }
     };
 

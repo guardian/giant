@@ -178,6 +178,26 @@ describe("refreshWorkspaceFolders", () => {
     await poll;
     expect(tree()).toEqual({ root: ["new", "g"] });
   });
+
+  test("a refresh that lands while the workspace is loading afresh does not repeat the load", async () => {
+    const { dispatch, tree } = storeWith(folder("root", [file("f")]));
+    const children = Promise.withResolvers<TreeNode<WorkspaceEntry>>();
+    const loading = Promise.withResolvers<Workspace>();
+    fetchChildren.mockReturnValueOnce(children.promise);
+    fetchWorkspace.mockReturnValueOnce(loading.promise);
+
+    const refresh = dispatch(refreshWorkspaceFolders("workspace", ["root"]));
+    const load = dispatch(
+      getWorkspace("workspace", { shouldClearFirst: true }),
+    );
+    children.resolve(folder("root", [file("f")]));
+    await refresh;
+    loading.resolve(workspace(folder("root", [file("f"), file("g")])));
+    await load;
+
+    expect(fetchWorkspace).toHaveBeenCalledTimes(1);
+    expect(tree()).toEqual({ root: ["f", "g"] });
+  });
 });
 
 test("renameItem refreshes the renamed item's parent folder", async () => {

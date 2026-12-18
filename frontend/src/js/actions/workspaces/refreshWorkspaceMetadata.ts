@@ -14,14 +14,16 @@ import { supersedeWorkspaceFetchInProgress } from "./getWorkspace";
 export function refreshWorkspaceMetadata(
   id: string,
 ): ThunkAction<Promise<void>, GiantState, null, WorkspacesAction | AppAction> {
-  return async (dispatch) => {
+  return async (dispatch, getState) => {
     try {
       const metadata = await getWorkspaceMetadata(id);
       dispatch({
         type: WorkspacesActionType.WORKSPACE_METADATA_RECEIVE,
         metadata,
       });
-      supersedeWorkspaceFetchInProgress(id);
+      if (getState().workspaces.currentWorkspace?.id === id) {
+        supersedeWorkspaceFetchInProgress(id);
+      }
     } catch (error) {
       dispatch({
         type: AppActionType.APP_SHOW_ERROR,
