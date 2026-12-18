@@ -12,13 +12,16 @@ import org.scalatest.funsuite.AnyFunSuite
 import org.scalatest.time.{Millis, Seconds, Span}
 import org.testcontainers.lifecycle.Startables
 import play.api.test.FakeRequest
+import org.joda.time.DateTime
 import services.Neo4jQueryLoggingConfig
 import services.annotations.Neo4jAnnotations
+import services.ingestion.Neo4jRemoteIngestStore
 import test.PlayHelpers.status
 import test.integration.Helpers._
 import test.integration._
 
 import java.nio.file.{Files, Path}
+import java.util.UUID
 import java.util.concurrent.TimeUnit
 import scala.concurrent.ExecutionContext
 import scala.concurrent.duration._
@@ -1247,6 +1250,117 @@ class WorkspacesITest extends AnyFunSuite
       getWorkspaceAncestors(paulWorkspace.id, itemIds.`f/g/1.txt`.nodeId).foreach { ancestor =>
         insideNode(ancestor)(childCounts(_)._2 should contain(true))
       }
+    }
+  }
+
+  // === In-progress captures in the lazy reads (issue #744, Stage 4a) ===
+  // While a Capture from URL job runs, the whole-tree load shows a placeholder leaf for each
+  // unfinished task, in a folder named after the capture. The lazy reads must put the same
+  // placeholders in the same places, or refreshing one folder would lose them.
+
+  private lazy val remoteIngestStore = new Neo4jRemoteIngestStore(
+    neo4jTestService.neo4jDriver, executionContext, Neo4jQueryLoggingConfig(1.second, logAllQueries = false)
+  )
+
+  // Start a capture into a folder of paul's workspace, as the capture endpoint does before it
+  // hands the job to the remote worker. Returns the id of the placeholder folder.
+  private def startCapture(parentFolderId: String, title: String): String = {
+    val id = remoteIngestStore.insertRemoteIngest(
+      id = UUID.randomUUID().toString,
+      title = title,
+      workspaceId = paulWorkspace.id,
+      parentFolderId = parentFolderId,
+      collection = "e2e-test-paul",
+      createdAt = DateTime.now,
+      url = "https://example.org/captured",
+      username = "paul",
+      mediaDownloadId = UUID.randomUUID().toString,
+      webpageSnapshotId = UUID.randomUUID().toString,
+      language = "english"
+    ).await()
+    s"RemoteIngest/$id"
+  }
+
+  private def eagerNode(nodeId: String)(implicit controllers: Controllers): TreeNode[WorkspaceEntry] =
+    TreeEntry.findNodeById(getWorkspace(paulWorkspace.id).rootNode, nodeId).value match {
+      case TreeNode(id, name, data, children) => TreeNode(id, name, data, children)
+      case other => fail(s"expected a folder, got $other")
+    }
+
+  test("a capture with no folder yet appears in its parent as a complete placeholder folder") {
+    val placeholderId = startCapture(itemIds.f, "Captured page")
+
+    asUser("paul") { implicit controllers =>
+      val eagerPlaceholder = eagerNode(placeholderId)
+      eagerPlaceholder.children should have size 2
+
+      insideNode(getWorkspaceNodeChildren(paulWorkspace.id, itemIds.f)) { f =>
+        // the same children as the whole-tree load shows in f
+        f.children.map(_.id) should contain theSameElementsAs eagerNode(itemIds.f).children.map(_.id)
+        childCounts(f) should be((Some(5L), Some(true)))
+
+        insideNode(f.children.find(_.id == placeholderId).value) { placeholder =>
+          placeholder.name should be("Captured page")
+          // it is not in the database, so its task leaves come with it and it says it is complete
+          placeholder.children.map(_.id) should contain theSameElementsAs eagerPlaceholder.children.map(_.id)
+          childCounts(placeholder) should be((Some(2L), Some(true)))
+          all(placeholder.children.map(_.data.maybeParentId)) should contain(placeholderId)
+        }
+      }
+      // nothing is added to folders the capture does not touch
+      insideNode(getWorkspaceNodeChildren(paulWorkspace.id, itemIds.`f/g`)) { fg =>
+        fg.children.map(_.name) should contain theSameElementsAs List("f-g-1.txt", "f-g-2.txt")
+      }
+    }
+  }
+
+  test("a capture into the root appears in rootChildren and on the ancestors path") {
+    val placeholderId = startCapture(paulWorkspace.rootNodeId, "Captured page")
+
+    asUser("paul") { implicit controllers =>
+      insideNode(getWorkspaceRootChildren(paulWorkspace.id)) { root =>
+        root.children.map(_.id) should contain theSameElementsAs List(itemIds.`1.txt`.nodeId, itemIds.f, placeholderId)
+      }
+      val ancestors = getWorkspaceAncestors(paulWorkspace.id, itemIds.`f/1.txt`.nodeId)
+      insideChildren(ancestors.head)(_.map(_.id) should contain(placeholderId))
+    }
+  }
+
+  test("once the capture's folder exists the task placeholders are read inside it, matched ignoring case") {
+    val (placeholderId, captureFolder) = asUser("paul") { implicit controllers =>
+      val captureFolder = createWorkspaceFolderAssertingSuccess(paulWorkspace.id, itemIds.f, "captured PAGE")
+      (startCapture(itemIds.f, "Captured page"), captureFolder)
+    }
+
+    asUser("paul") { implicit controllers =>
+      val eagerTaskIds = eagerNode(captureFolder).children.map(_.id)
+      eagerTaskIds should have size 2
+
+      // no stand-in folder next to the real one
+      insideNode(getWorkspaceNodeChildren(paulWorkspace.id, itemIds.f)) { f =>
+        f.children.map(_.id) should not contain placeholderId
+        f.children.map(_.id) should contain(captureFolder)
+        childCounts(f) should be((Some(5L), Some(true)))
+      }
+      insideNode(getWorkspaceNodeChildren(paulWorkspace.id, captureFolder)) { folder =>
+        folder.children.map(_.id) should contain theSameElementsAs eagerTaskIds
+        childCounts(folder) should be((Some(2L), Some(true)))
+      }
+    }
+  }
+
+  test("a capture's folder beyond the children limit is still found, so no stand-in is added") {
+    val placeholderId = asUser("paul") { implicit controllers =>
+      // sorts after f/g and f/h, so a limit of one cuts it from the response
+      createWorkspaceFolderAssertingSuccess(paulWorkspace.id, itemIds.f, "zz capture")
+      startCapture(itemIds.f, "zz capture")
+    }
+    val jobs = remoteIngestStore.getRelevantRemoteIngestJobs(paulWorkspace.id).await()
+
+    insideNode(annotations.getWorkspaceChildren("paul", paulWorkspace.id, Some(itemIds.f), maxChildren = 1, jobs).await()) { f =>
+      f.children.map(_.id) should be(List(itemIds.`f/g`))
+      f.children.map(_.id) should not contain placeholderId
+      childCounts(f) should be((Some(5L), Some(false)))
     }
   }
 }

@@ -420,19 +420,57 @@ For a parent whose child list is incomplete, a refresh must not mark the parent 
 entry that falls outside the returned children need not appear immediately, but the count and the
 incomplete marker must stay correct. The Stage 3.6 store already guarantees the first part.
 
-In a workspace on the eager path, a parent refresh that comes back incomplete falls back to the
-full reload. Every folder there is expected to be complete, and exports and reprocessing still read
-the tree in the store, so merging a capped list would let them act on part of a folder. Until
-Stage 5 there is only the eager path, so in this stage the rule is simply: any incomplete response
-triggers the full reload.
+**The eager tree stays fully loaded.** In a workspace on the eager path, a refresh that would
+leave the tree not fully loaded falls back to the full reload. Two things cause that: a response
+that comes back incomplete, and a new folder whose contents are unknown, as a folder upload
+creates. Every folder there is expected to be complete: exports and reprocessing still read the
+tree in the store, and there is no fetch-on-expand or "counts pending" display until Stage 5.
+Until Stage 5 there is only the eager path, so in this stage the rule needs no mode check. Stage 5
+retires it for lazy workspaces.
+
+**Reprocess folder keeps the full reload in this stage.** It changes processing status through a
+whole subtree and a parent refresh covers one level. Stage 5 disables it for lazy workspaces until
+it has a targeted query, so nothing is lost by leaving it. Reprocessing one file refreshes that
+file's parent.
+
+Both exceptions were agreed on 18 December 2026. The alternative was to bring fetch-on-expand and
+"counts pending" forward from Stage 5, roughly doubling this stage.
 
 Remote-ingest jobs are a parent-scoped overlay or are returned authoritatively by the mutation. They
 must remain visible without requiring the eager endpoint's whole-tree mixin.
 
+The stage ships as four PRs:
+
+| Part | Scope |
+| ---- | ----- |
+| 4a   | Backend: in-progress Capture from URL placeholders in the children, root and ancestors reads |
+| 4b   | Frontend foundation: recompute counts for fully loaded subtrees after a merge, the eager-boundary fix, the fully-loaded fallback; then the four metadata actions and rename item |
+| 4c   | Create folder, delete, remove, add resource, reprocess one file, and the upload and capture completion callbacks |
+| 4d   | Moves, including bulk and cross-workspace |
+
+**4a as built.** The whole-tree load shows a placeholder leaf for each unfinished task of a capture,
+in a folder named after the capture. Only that load added them, so refreshing one folder would
+have dropped them, and with nothing left processing the 60-second poll that restores them can stop.
+The lazy reads now place them where the whole-tree load does:
+
+- The folder the user captured into gains a stand-in folder holding the task leaves, when nothing
+  in it has the capture's name yet. The stand-in is not in the database, so its children come with
+  it and it is marked complete: there is nothing to fetch for it.
+- The capture's own folder, once it exists, gains the task leaves directly.
+- Whether the capture's folder exists is asked of the database and not of the children already
+  read, since a folder over the cap may hold it beyond the cut. Placeholders are added on top of
+  the cap and are included in `childCount`.
+
+Each lazy read now also runs the workspace's in-progress capture query, as the whole-tree load
+already does. That query has no index on the workspace id. Check it in the playground rebaseline
+before Stage 5 makes these reads the hot path.
+
 **Acceptance criteria:**
 
 - No mutation thunk, service callback, upload completion callback, capture completion callback, or
-  metadata action invokes the full workspace loader.
+  metadata action invokes the full workspace loader, other than through the fully-loaded fallback
+  and for reprocess folder.
+- In-progress captures stay visible through a parent refresh.
 - Concurrent expansion and mutation responses cannot restore stale children.
 - A mutation in a folder over the cap leaves the eager tree complete, by way of the full reload.
 - An eager fetch started before a mutation cannot revert that mutation on screen.

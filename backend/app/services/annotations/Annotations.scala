@@ -28,7 +28,10 @@ trait Annotations {
   //
   // At most maxChildren children are returned, folders first and then by name. The node's data
   // carries the folder's true childCount and childrenComplete, which is false when the list was cut.
-  def getWorkspaceChildren(currentUser: String, workspaceId: String, maybeNodeId: Option[String], maxChildren: Int): Attempt[TreeEntry[WorkspaceEntry]]
+  //
+  // remoteIngestsToMixin are the workspace's in-progress Capture from URL jobs. Their placeholders
+  // are added where they belong in this folder, as getWorkspaceContents does for the whole tree.
+  def getWorkspaceChildren(currentUser: String, workspaceId: String, maybeNodeId: Option[String], maxChildren: Int, remoteIngestsToMixin: List[RemoteIngest] = List.empty): Attempt[TreeEntry[WorkspaceEntry]]
 
   // The path from the workspace root down to (but excluding) the given node, root first, with each
   // ancestor populated with its direct children — everything needed to materialise a deep-linked
@@ -36,7 +39,8 @@ trait Annotations {
   //
   // Each ancestor is bounded to maxChildren children like getWorkspaceChildren, except that the
   // child on the path to the node is always among them.
-  def getWorkspaceAncestors(currentUser: String, workspaceId: String, nodeId: String, maxChildren: Int): Attempt[List[TreeEntry[WorkspaceEntry]]]
+  // remoteIngestsToMixin is as for getWorkspaceChildren, applied to every ancestor.
+  def getWorkspaceAncestors(currentUser: String, workspaceId: String, nodeId: String, maxChildren: Int, remoteIngestsToMixin: List[RemoteIngest] = List.empty): Attempt[List[TreeEntry[WorkspaceEntry]]]
 
   // Workspace-wide totals from one aggregate query (see WorkspaceAggregateStats): the summary header and
   // the polling "is anything processing?" decision, neither of which the client can derive from a
