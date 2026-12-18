@@ -1,11 +1,22 @@
 import type { MockedFunction } from "vitest";
 import { moveItems } from "./moveItem";
 import { moveItem as moveItemApi } from "../../services/WorkspaceApi";
+import { GiantState } from "../../types/redux/GiantState";
+import { refreshWorkspaceFolders } from "./refreshWorkspaceFolders";
 
 vi.mock("../../services/WorkspaceApi");
-vi.mock("./getWorkspace");
+vi.mock("./refreshWorkspaceFolders");
 
 const mockedMoveItemApi = moveItemApi as MockedFunction<typeof moveItemApi>;
+const mockedRefresh = vi.mocked(refreshWorkspaceFolders);
+
+// Only ids and nesting matter here: root holds a and folder1; folder1 holds b and folder2;
+// folder2 holds c.
+const entry = (id: string, children?: unknown[]) => ({ id, children });
+const rootNode = entry("root", [
+  entry("a"),
+  entry("folder1", [entry("b"), entry("folder2", [entry("c")])]),
+]);
 
 function runThunk(thunk: ReturnType<typeof moveItems>) {
   const dispatch = vi.fn((action) => {
@@ -13,10 +24,15 @@ function runThunk(thunk: ReturnType<typeof moveItems>) {
       return action();
     }
   });
-  return thunk(dispatch, vi.fn() as any, null);
+  const getState = () =>
+    ({
+      workspaces: { currentWorkspace: { id: "ws1", rootNode } },
+    }) as GiantState;
+  return thunk(dispatch, getState, null);
 }
 
 beforeEach(() => {
+  vi.resetAllMocks();
   mockedMoveItemApi.mockResolvedValue(undefined as any);
 });
 
@@ -62,5 +78,28 @@ describe("moveItems", () => {
     await runThunk(thunk);
 
     expect(mockedMoveItemApi).not.toHaveBeenCalled();
+  });
+
+  // The first move triggers a refresh at once, and the throttle's trailing call covers the rest.
+  test("refreshes the folders the items left and the folder they arrived in", async () => {
+    await runThunk(moveItems("ws1", ["a", "c"], "ws1", "folder1"));
+
+    expect(mockedRefresh).toHaveBeenCalledWith("ws1", [
+      "root",
+      "folder2",
+      "folder1",
+    ]);
+  });
+
+  test("refreshes only the folders the items left when they go to another workspace", async () => {
+    await runThunk(moveItems("ws1", ["b"], "ws2"));
+
+    expect(mockedRefresh).toHaveBeenCalledWith("ws1", ["folder1"]);
+  });
+
+  test("refreshes the actual parent of an item, wherever the selection was", async () => {
+    await runThunk(moveItems("ws1", ["c"], "ws1", "root"));
+
+    expect(mockedRefresh).toHaveBeenCalledWith("ws1", ["folder2", "root"]);
   });
 });
