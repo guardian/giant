@@ -793,6 +793,53 @@ class Neo4jAnnotations(driver: Driver, executionContext: ExecutionContext, query
     }
   }
 
+  // Reads the item's subtree by walking down from the item, so the cost follows the size of what is
+  // being copied and not the size of the workspace. The item is found by id, which is indexed.
+  override def getCopySource(currentUser: String, workspaceId: String, itemId: String): Attempt[TreeEntry[WorkspaceEntry]] = attemptTransaction { tx =>
+    tx.run(
+      """
+        |MATCH (workspace :Workspace { id: $workspaceId })
+        |WHERE (:User { username: $currentUser })-[:FOLLOWING|OWNS]->(workspace) OR workspace.isPublic
+        |
+        |MATCH (item :WorkspaceNode { id: $itemId })-[:PART_OF]->(workspace)
+        |MATCH (node :WorkspaceNode)-[:PARENT*0..]->(item)
+        |MATCH (node)<-[:CREATED]-(nodeCreator :User)
+        |OPTIONAL MATCH (node)-[:PARENT]->(parentNode :WorkspaceNode)
+        |
+        |RETURN node, nodeCreator, parentNode.id AS parentId
+      """.stripMargin,
+      parameters(
+        "currentUser", currentUser,
+        "workspaceId", workspaceId,
+        "itemId", itemId
+      )
+    ).flatMap { summary =>
+      val entries = summary.list().asScala.toList.map { r =>
+        WorkspaceEntry.fromNeo4jValue(
+          r.get("node"),
+          DBUser.fromNeo4jValue(r.get("nodeCreator")).toPartial,
+          r.get("parentId").optionally(_.asString()),
+          maybeCapturedFromURL = None,
+          numberOfTodos = 0,
+          note = None,
+          hasFailures = false
+        )
+      }
+      val childrenByParent = entries.groupBy(_.data.maybeParentId)
+
+      def withChildren(entry: TreeEntry[WorkspaceEntry]): TreeEntry[WorkspaceEntry] = entry match {
+        case node: TreeNode[WorkspaceEntry] =>
+          node.copy(children = childrenByParent.getOrElse(Some(node.id), List.empty).map(withChildren))
+        case leaf => leaf
+      }
+
+      entries.find(_.id == itemId).map(withChildren) match {
+        case Some(item) => Attempt.Right(item)
+        case None => Attempt.Left(NotFoundFailure(s"Item $itemId not found in workspace $workspaceId"))
+      }
+    }
+  }
+
   private def moveToRootOfNewWorkspace(currentUser: String, workspaceId: String, itemId: String, newWorkspaceId: String): Attempt[MoveItemResult] = {
     for {
       rootNodeId <- getWorkspaceRootNodeId(currentUser, newWorkspaceId)

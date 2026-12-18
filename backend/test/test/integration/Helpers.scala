@@ -348,6 +348,15 @@ object Helpers extends Matchers with Logging with OptionValues with Inside {
         )
       )))
 
+  def copyWorkspaceItem(workspaceId: String, itemId: String, newParentId: Option[String] = None, newWorkspaceId: Option[String] = None)(implicit controllers: Controllers, timeout: Timeout): Future[Result] =
+    controllers.workspace.copyItem(workspaceId, itemId)
+      .apply(FakeRequest().withBody(Json.toJson(
+        MoveCopyDestination(
+          newParentId = newParentId,
+          newWorkspaceId = newWorkspaceId
+        )
+      )))
+
   def moveWorkspaceItemAssertingSuccess(workspaceId: String, itemId: String, newParentId: Option[String] = None, newWorkspaceId: Option[String] = None)(implicit controllers: Controllers, timeout: Timeout): Assertion = {
     val moveResponse = moveWorkspaceItem(
       workspaceId = workspaceId,

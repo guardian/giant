@@ -982,4 +982,101 @@ class WorkspacesITest extends AnyFunSuite
       status(controllers.workspace.getNodeAncestors(otherWorkspace.id, itemIds.f).apply(FakeRequest())) should be(404)
     }
   }
+
+  // --- Copying items ---
+
+  // What a copy must reproduce: names, nesting and each file's blob. Ids are left out, since a copy
+  // creates new nodes.
+  private def shapeOf(entry: TreeEntry[WorkspaceEntry]): String = entry match {
+    case TreeNode(_, name, _, children) => s"$name[${children.map(shapeOf).sorted.mkString(", ")}]"
+    case TreeLeaf(_, name, data: WorkspaceLeaf, _) => s"$name=${data.uri}"
+    case other => fail(s"Unexpected entry $other")
+  }
+
+  private def childNamed(parent: TreeEntry[WorkspaceEntry], name: String): TreeEntry[WorkspaceEntry] = parent match {
+    case TreeNode(_, _, _, children) => children.find(_.name == name).value
+    case other => fail(s"Expected a folder but got $other")
+  }
+
+  test("copying a folder to another workspace copies everything under it and leaves the source alone") {
+    asUser("paul") { implicit controllers =>
+      val paulWorkspaceTwo = createWorkspace("paul-workspace-2", isPublic = false)
+      val sourceF = childNamed(getWorkspace(paulWorkspace.id).rootNode, "f")
+
+      status(copyWorkspaceItem(paulWorkspace.id, itemIds.f, newWorkspaceId = Some(paulWorkspaceTwo.id))) should be(204)
+
+      insideNode(getWorkspace(paulWorkspaceTwo.id).rootNode) { root =>
+        root.children.length should be(1)
+        val copiedF = root.children.head
+        shapeOf(copiedF) should be(shapeOf(sourceF))
+        copiedF.id should not be itemIds.f
+      }
+      searchExact("f-1.txt", paulWorkspaceTwo.id).hits should be(1)
+
+      assertUnchangedPaulWorkspace(getWorkspace(paulWorkspace.id))
+      searchExact("f-1.txt", paulWorkspace.id).hits should be(1)
+    }
+  }
+
+  test("copying a subfolder copies that subfolder only, not its siblings or its parent") {
+    asUser("paul") { implicit controllers =>
+      val paulWorkspaceTwo = createWorkspace("paul-workspace-2", isPublic = false)
+      val sourceG = childNamed(childNamed(getWorkspace(paulWorkspace.id).rootNode, "f"), "f/g")
+
+      status(copyWorkspaceItem(paulWorkspace.id, itemIds.`f/g`, newWorkspaceId = Some(paulWorkspaceTwo.id))) should be(204)
+
+      insideNode(getWorkspace(paulWorkspaceTwo.id).rootNode) { root =>
+        root.children.map(shapeOf) should be(List(shapeOf(sourceG)))
+        insideNode(root.children.head) { copiedG =>
+          copiedG.children.map(_.name).sorted should be(List("f-g-1.txt", "f-g-2.txt"))
+        }
+      }
+    }
+  }
+
+  test("copying a single file into a folder of the same workspace") {
+    asUser("paul") { implicit controllers =>
+      status(copyWorkspaceItem(paulWorkspace.id, itemIds.`1.txt`.nodeId, newParentId = Some(itemIds.`f/h`))) should be(204)
+
+      val workspace = getWorkspace(paulWorkspace.id)
+      insideNode(childNamed(childNamed(workspace.rootNode, "f"), "f/h")) { h =>
+        h.children.map(_.name).sorted should be(List("f-h-1.txt", "root-1.txt"))
+        inside(childNamed(h, "root-1.txt")) {
+          case TreeLeaf(id, _, data: WorkspaceLeaf, _) =>
+            id should not be itemIds.`1.txt`.nodeId
+            data.uri should be(itemIds.`1.txt`.blobId)
+        }
+      }
+      // the original is still where it was
+      insideNode(workspace.rootNode) { root =>
+        root.children.map(_.name).sorted should be(List("f", "root-1.txt"))
+      }
+    }
+  }
+
+  test("copying an item that is not in the source workspace is a 404 and copies nothing") {
+    asUser("paul") { implicit controllers =>
+      val paulWorkspaceTwo = createWorkspace("paul-workspace-2", isPublic = false)
+
+      status(copyWorkspaceItem(paulWorkspace.id, "no-such-item", newWorkspaceId = Some(paulWorkspaceTwo.id))) should be(404)
+      // itemIds.f exists, but in paul's first workspace
+      status(copyWorkspaceItem(paulWorkspaceTwo.id, itemIds.f, newParentId = Some(paulWorkspaceTwo.rootNodeId))) should be(404)
+
+      insideNode(getWorkspace(paulWorkspaceTwo.id).rootNode) { root =>
+        root.children.length should be(0)
+      }
+    }
+  }
+
+  test("a user cannot copy out of a workspace they cannot see") {
+    asUser("barry") { implicit controllers =>
+      val barryWorkspace = createWorkspace("barry-workspace", isPublic = false)
+
+      status(copyWorkspaceItem(paulWorkspace.id, itemIds.f, newWorkspaceId = Some(barryWorkspace.id))) should be(404)
+
+      insideNode(getWorkspace(barryWorkspace.id).rootNode) { root =>
+        root.children.length should be(0)
+      }
+    }
+  }
 }
