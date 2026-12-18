@@ -50,6 +50,10 @@ trait Annotations {
   def moveWorkspaceItem(currentUser: String, workspaceId: String, itemId: String, newWorkspaceId: Option[String], newParentId: Option[String]): Attempt[MoveItemResult]
   def deleteWorkspaceItem(currentUser: String, workspaceId: String, itemId: String): Attempt[DeleteItemResult]
   def getCopyDestination(user: String, workspaceId: String, newWorkspaceId: Option[String], newParentId: Option[String]): Attempt[CopyDestination]
+  // The item to copy with everything under it, and nothing else from the workspace. It carries what a
+  // copy needs: structure, names and each file's blob. Processing status and folder counts are not
+  // looked up, so don't read them from the result.
+  def getCopySource(currentUser: String, workspaceId: String, itemId: String): Attempt[TreeEntry[WorkspaceEntry]]
   def postComment(currentUser: String, uri: Uri, text: String, anchor: Option[CommentAnchor]): Attempt[Unit]
   def getComments(uri: Uri): Attempt[List[Comment]]
   def deleteComment(currentUser: String, commentId: String): Attempt[Unit]

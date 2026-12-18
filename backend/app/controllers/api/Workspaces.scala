@@ -460,9 +460,8 @@ class Workspaces(
 
       _ <- if (data.newParentId.contains(itemId)) Attempt.Left(ClientFailure("Cannot copy a workspace item to the same location")) else Attempt.Right(())
       copyDestination <-annotation.getCopyDestination(req.user.username, workspaceId, data.newWorkspaceId, data.newParentId)
-      workspaceContents <- annotation.getWorkspaceContents(req.user.username, workspaceId)
-      _ <- TreeEntry.findNodeById(workspaceContents, itemId)
-            .map(entry => copyTree(copyDestination.workspaceId, copyDestination.parentId, entry, req.user.username)).getOrElse(Attempt.Left(ClientFailure("Must supply at least one of newWorkspaceId or newParentId")))
+      copySource <- annotation.getCopySource(req.user.username, workspaceId, itemId)
+      _ <- copyTree(copyDestination.workspaceId, copyDestination.parentId, copySource, req.user.username)
     } yield {
       NoContent
     }
