@@ -22,7 +22,7 @@ import services.annotations.Neo4jAnnotations
 import services.ingestion.{IngestionServices, Neo4jRemoteIngestStore}
 import services.manifest.Neo4jManifest
 import services.users.{Neo4jUserManagement, UserManagement}
-import services.{BucketConfig, Neo4jQueryLoggingConfig, NoOpMetricsService, RemoteIngestConfig, S3Config, TestTypeDetector}
+import services.{BucketConfig, Neo4jQueryLoggingConfig, NoOpMetricsService, RemoteIngestConfig, S3Config, TestTypeDetector, WorkspacesConfig}
 import test.PlayHelpers.{contentAsJson, contentAsString, status, stubControllerComponents => playStubControllerComponents}
 import test.integration.Helpers.BlobAndNodeId
 import test.{TestAuthActionBuilder, TestIngestStorage, TestObjectStorage, TestPostgresClient, TestPreviewService, TestUserManagement}
@@ -263,7 +263,7 @@ object Helpers extends Matchers with Logging with OptionValues with Inside {
       val collectionsController = new Collections(controllerComponents, manifest, userManagement, elasticsearch.elasticResources, s3Config, elasticsearch.elasticEvents, elasticsearch.elasticPages, ingestionServices, annotations)
       val resourceController = new Resource(controllerComponents, manifest, elasticsearch.elasticResources, elasticsearch.elasticPages,  annotations, null)
       val filtersController = new Filters(controllerComponents, manifest, annotations)
-      val workspaceController = new Workspaces(controllerComponents, annotations, elasticsearch.elasticResources, manifest, userManagement, new TestObjectStorage(), new TestObjectStorage(), new TestPostgresClient(), remoteIngestStore, new TestIngestStorage(), mediaDownloadConfig, snsClient)
+      val workspaceController = new Workspaces(controllerComponents, annotations, elasticsearch.elasticResources, manifest, userManagement, new TestObjectStorage(), new TestObjectStorage(), new TestPostgresClient(), remoteIngestStore, new TestIngestStorage(), mediaDownloadConfig, snsClient, WorkspacesConfig(maxChildrenPerFolder = 5000))
       val metricsService = new NoOpMetricsService()
       val searchController = new Search(controllerComponents, userManagement, elasticsearch.elasticResources, annotations, metricsService)
       val documentsController = new Documents(controllerComponents, manifest, elasticsearch.elasticResources, null, userManagement, annotations, downloadExpiryPeriod)

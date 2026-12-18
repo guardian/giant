@@ -65,7 +65,14 @@ case class WorkspaceNode(
   descendantsNodeCount: Long,
   descendantsProcessingTaskCount: Long,
   descendantsProcessingLeafCount: Long,
-  descendantsFailedCount: Long
+  descendantsFailedCount: Long,
+
+  // Set only on a folder returned by the bounded lazy-loading reads (#744 Stage 3.6), where the
+  // children list may have been cut at the configured limit. childCount is the folder's true number
+  // of direct children; childrenComplete says whether the list holds all of them. Both are omitted
+  // from the eager whole-tree response, which is always complete.
+  childCount: Option[Long] = None,
+  childrenComplete: Option[Boolean] = None
 ) extends WorkspaceEntry
 
 case class WorkspaceLeaf(

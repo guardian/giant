@@ -4,7 +4,7 @@ import {
   WorkspacesActionType,
 } from "../types/redux/GiantActions";
 import { WorkspacesState } from "../types/redux/GiantState";
-import { WorkspaceEntry } from "../types/Workspaces";
+import { WorkspaceEntry, isWorkspaceNode } from "../types/Workspaces";
 import { collectNodeIds, mergeFetchedNodes } from "../util/treeUtils";
 
 export default function workspaces(
@@ -83,6 +83,17 @@ export default function workspaces(
       if (rootNode === state.currentWorkspace.rootNode) {
         return state;
       }
+      // A response the server cut at its limit is merged, but its folder is not loaded: only some
+      // of its children are here. That also demotes a folder that was loaded and has since grown
+      // past the limit, so the store never claims a child list is complete when it is not.
+      const incompleteIds = new Set(
+        action.nodes
+          .filter(
+            ({ data }) =>
+              isWorkspaceNode(data) && data.childrenComplete === false,
+          )
+          .map(({ id }) => id),
+      );
       // Prune after the whole batch: a folder may disappear from one parent but survive under another.
       const folderIdsInTree = new Set(collectNodeIds(rootNode));
       const loadedNodeIds = [
@@ -90,7 +101,7 @@ export default function workspaces(
           ...state.loadedNodeIds,
           ...action.nodes.map(({ id }) => id),
         ]),
-      ].filter((id) => folderIdsInTree.has(id));
+      ].filter((id) => folderIdsInTree.has(id) && !incompleteIds.has(id));
       return {
         ...state,
         currentWorkspace: { ...state.currentWorkspace, rootNode },

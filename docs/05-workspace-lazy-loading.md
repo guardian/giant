@@ -14,6 +14,10 @@ bounded-response contract moves out of Stage 2 into a new Stage 3.6, ahead of St
 pagination moves back to a later stage; the pilot gets explicit entry and exit criteria; and every
 performance figure is marked as predating the Neo4j 2026.10.2 and Elasticsearch 9.5.7 upgrades.
 
+**Revised 18 December 2026** with Stage 3.6 as built. One rule changed in the building: a capped
+refresh of a loaded folder replaces its child list and demotes the folder to incomplete, where this
+plan previously said the complete list must be kept. The reasoning is under Stage 3.6.
+
 ## Decision requested
 
 Approve the architecture and Phase I direction, subject to the acceptance criteria below.
@@ -257,7 +261,8 @@ task count alone cannot provide that UI.
 
 ### Stage 3: partial-tree store and merge plumbing
 
-**Status:** PR #931. No behaviour change; nothing dispatches the new thunk yet.
+**Status:** merged in PR #931 on 17 December 2026. No behaviour change; nothing dispatches the new
+thunk yet.
 
 As built, this is deliberately simpler than the per-node state machine this plan first described:
 
@@ -289,6 +294,10 @@ Deferred from the original Stage 3 scope, with owners:
 
 ### Stage 3.5: root marker and backfill
 
+**Status:** PR #932, approved. The audit and backfill were run on playground on 18 December 2026:
+every existing workspace is marked and new ones are marked at creation. The production deploy and
+backfill wait on the Christmas change freeze. Removing the scan afterwards is tracked in #933.
+
 The metadata-only endpoint already exists (Stage 2). This stage adds `rootNodeId` to it.
 
 New workspaces store `rootNodeId` at creation. Existing workspaces are backfilled with a one-off
@@ -307,35 +316,68 @@ This stage is independent of Stage 4 and can proceed in parallel.
 
 ### Stage 3.6: bounded children response
 
+**Status:** built, on top of Stage 3.5.
+
 Settle the response contract before anything consumes it. Stage 4 is the first consumer, because
 it refreshes parents in every workspace, eager ones included. If a refresh could return a capped
 list without saying so, the merge would replace a complete child list with a truncated one.
 
-- `children`, `rootChildren`, and `ancestors` return at most a fixed number of children per folder,
-  in a defined stable order with a tie-break, together with the folder's true direct-child count
-  and a flag saying whether the list is complete.
-- The limit is applied before the per-child status probes. Profile the sort as well: a small
-  response does not guarantee a cheap query.
-- `ancestors` always includes the on-path child at each level, even beyond the cap.
-- The store never records a folder as loaded from an incomplete response, and never replaces a
-  complete child list with an incomplete one.
-- Client-side column sorting of an incomplete folder is either disabled or labelled, since it
-  would order only the children that happen to be present.
+As built:
 
-Not in this stage: continuation cursors, "load more", or any pagination UI. A folder over the cap
-is shown as incomplete with its true count.
+- `children`, `rootChildren`, and `ancestors` return at most `workspaces.maxChildrenPerFolder`
+  children per folder. The default is 5,000, the frontend's existing rendering limit, and it can be
+  overridden in `site.conf` without a code change.
+- The returned folder's data carries `childCount`, its true number of direct children, and
+  `childrenComplete`, which is false when the list was cut. Both are absent from the eager
+  whole-tree response, which is always complete.
+- The order is total, so a cut returns the same children every time: folders before files, then
+  name ignoring case, then id. Folders come first so that a capped folder keeps its subfolders
+  reachable while there is no "load more".
+- The limit is applied before the per-child creator, remote-ingest and status lookups, so those are
+  paid only for the children returned. Choosing them still reads the type and name of every child,
+  so query cost grows with the folder even though the response does not. `childCount` is read from
+  the folder's relationship degree and does not visit the children.
+- `ancestors` puts the child that continues the path first in the order at every level, so a
+  deep-link target is returned however far down a large folder it sorts.
+- The store never records a folder as loaded from an incomplete response.
 
-This stage depends on the largest-folder measurement described under "Prerequisite measurement:
-largest folder sizes", which sets the cap value and decides whether pagination has to move up to
-sit with Stage 5. It has not been run yet. This stage can be built with the cap at 5,000 in the
-meantime, provided the cap is a setting and not a constant.
+**A capped refresh replaces the child list.** This plan first said the store must never replace a
+complete child list with an incomplete one. That keeps a list that is known to be stale: after a
+delete or a rename in a folder that has grown past the cap, the store would go on showing the old
+list and calling it complete. As built, the capped list replaces the old one and the folder leaves
+the loaded set, so it shows as incomplete with its true count. The protection for eager workspaces
+moves to Stage 4: a refresh that comes back incomplete there falls back to the full reload.
 
-**Acceptance criteria:**
+Left for later stages:
 
-- A synthetic flat root demonstrates that response size is capped independently of folder size.
+- **Rendering an incomplete folder (Stage 5).** The generic `TreeBrowser` shows a "N files. Click
+  to load..." stub in place of any folder holding 5,000 or more children, so with the cap at its
+  default a capped folder renders as that stub and not as a partial list. Stage 5 decides what an
+  incomplete folder looks like, including the true count and whether column sorting is disabled or
+  labelled, since a client-side sort would order only the children that happen to be present.
+- **An incomplete folder reverts to unfetched when its parent is refreshed (Stage 5).** The merge
+  preserves the subtree of loaded folders only, so the parent's fresh placeholder replaces an
+  incomplete folder's partial list and its count. That is honest, but the folder must be fetched
+  again when it is next shown.
+- Continuation cursors, "load more", and any pagination UI.
+
+This stage's cap value depends on the largest-folder measurement described under "Prerequisite
+measurement: largest folder sizes", which also decides whether pagination has to move up to sit
+with Stage 5. It has not been run yet, which is why the cap is a setting.
+
+**Local profile (Neo4j 2026.10.2 container, synthetic folder of 20,040 children; database work
+only, not latency):** about 202,000 db hits to return 50 children and about 355,000 to return
+5,000, against 1,082,000 for the unbounded Stage 2 query on the same folder. Selecting the children
+costs about 10 hits per child in the folder; each returned child costs about 31 more.
+Re-measure on playground with the wide-folder scenario in the rebaseline.
+
+**Acceptance criteria (met):**
+
+- A synthetic flat folder demonstrates that response size is capped independently of folder size.
 - Tests cover stable ordering, the completeness flag at, below and above the cap, and a deep-link
   target beyond the cap.
-- A capped refresh of a fully loaded folder does not drop children from the store.
+- A folder is never recorded as loaded from a capped response, including a folder that was loaded
+  before it grew past the cap.
 
 ### Stage 4: incremental mutations
 
@@ -376,7 +418,13 @@ fetch again, reusing the repeat-request mechanism the eager loader already has.
 
 For a parent whose child list is incomplete, a refresh must not mark the parent complete. A new
 entry that falls outside the returned children need not appear immediately, but the count and the
-incomplete marker must stay correct.
+incomplete marker must stay correct. The Stage 3.6 store already guarantees the first part.
+
+In a workspace on the eager path, a parent refresh that comes back incomplete falls back to the
+full reload. Every folder there is expected to be complete, and exports and reprocessing still read
+the tree in the store, so merging a capped list would let them act on part of a folder. Until
+Stage 5 there is only the eager path, so in this stage the rule is simply: any incomplete response
+triggers the full reload.
 
 Remote-ingest jobs are a parent-scoped overlay or are returned authoritatively by the mutation. They
 must remain visible without requiring the eager endpoint's whole-tree mixin.
@@ -386,6 +434,7 @@ must remain visible without requiring the eager endpoint's whole-tree mixin.
 - No mutation thunk, service callback, upload completion callback, capture completion callback, or
   metadata action invokes the full workspace loader.
 - Concurrent expansion and mutation responses cannot restore stale children.
+- A mutation in a folder over the cap leaves the eager tree complete, by way of the full reload.
 - An eager fetch started before a mutation cannot revert that mutation on screen.
 - Moving a non-selected dragged item refreshes its actual source parent.
 - Cross-workspace copy and move refresh both workspaces without loading either complete tree.
@@ -411,7 +460,10 @@ The generic `TreeBrowser` remains unaware of backend loading semantics.
 Required behaviour:
 
 - Each folder has explicit loading, failure, retry, and incomplete states. "Load more" arrives
-  with pagination.
+  with pagination. An incomplete folder shows the children it has with its true count, and its
+  column sorting is disabled or labelled. The generic tree's existing stub for folders of 5,000 or
+  more children must not hide a capped folder's partial list.
+- An expanded folder that a parent refresh has returned to unfetched is fetched again.
 - Expanding an unfetched folder starts one request; collapsing and re-expanding does not duplicate
   it.
 - Aggregate data loads asynchronously and does not block first paint.
@@ -527,6 +579,15 @@ be the better product decision than accepting fragile counters or expensive read
   deep links cost one round trip per level.
 - **The aggregate endpoint is separate from metadata**, so status probes that may be slow at giant
   sizes never block first paint.
+- **Bounded reads are ordered folders first, then name, then id.** Name order alone could cut a
+  capped folder's subfolders out of the response and leave them unreachable until pagination exists.
+  The id is the tie-break because names are not unique within a folder.
+- **The child count and completeness flag live on the folder's own data.** The merge already adopts
+  a fetched parent's data wholesale, so they reach the store with no new state. The loaded-folder
+  set stays the only record of what is complete.
+- **A capped refresh replaces a complete list and demotes the folder.** Keeping the old list would
+  show stale children as complete. Eager workspaces are protected by the Stage 4 full-reload
+  fallback instead.
 - **The size threshold is not a kill switch.** An earlier note said raising it above the largest
   workspace reverts everything to the eager path. That cannot rescue workspaces where the eager path
   already times out, so the off switch is a separate rollout control.
@@ -659,9 +720,9 @@ End-to-end playground checks cover:
 | ----- | ------------------ | --------------------------------------------------- | ---------------------------------------- |
 | 1     | Stage 1            | Targeted folder search                              | Already shipped                          |
 | 2     | Stage 2            | Metadata, children, ancestors, and aggregate APIs   | Merged (#745); additive                  |
-| 3     | Stage 3            | Partial-tree store and ordered, atomic merge        | PR #931; internal                        |
-| 4     | Stage 3.5          | Root marker, with backfill for existing workspaces  | None; performance substrate              |
-| 5     | Stage 3.6          | Bounded responses with a completeness signal        | None; contract                           |
+| 3     | Stage 3            | Partial-tree store and ordered, atomic merge        | Merged (#931); internal                  |
+| 4     | Stage 3.5          | Root marker, with backfill for existing workspaces  | PR #932; none, performance substrate     |
+| 5     | Stage 3.6          | Bounded responses with a completeness signal        | Built; none, contract                    |
 | 6     | Stage 4            | Incremental mutations across all entry points       | Faster mutations; eager view retained    |
 | 7     | Stage 5            | Lazy loading for an allowlist, then a measured gate | Fast, bounded access to large workspaces |
 | 8     | Stage 6            | Deep-link materialisation                           | Restores deep-link reveal                |

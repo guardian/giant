@@ -12,6 +12,8 @@ import org.scalatest.funsuite.AnyFunSuite
 import org.scalatest.time.{Millis, Seconds, Span}
 import org.testcontainers.lifecycle.Startables
 import play.api.test.FakeRequest
+import services.Neo4jQueryLoggingConfig
+import services.annotations.Neo4jAnnotations
 import test.PlayHelpers.status
 import test.integration.Helpers._
 import test.integration._
@@ -19,7 +21,9 @@ import test.integration._
 import java.nio.file.{Files, Path}
 import java.util.concurrent.TimeUnit
 import scala.concurrent.ExecutionContext
+import scala.concurrent.duration._
 import scala.util.Using
+import utils.attempt.AttemptAwait._
 
 class WorkspacesITest extends AnyFunSuite
   with TestContainersForAll
@@ -1132,6 +1136,117 @@ class WorkspacesITest extends AnyFunSuite
     }
     asUser("paul") { implicit controllers =>
       getWorkspaceMetadata(paulWorkspace.id).rootNodeId should contain(paulWorkspace.rootNodeId)
+    }
+  }
+
+  // === Bounded children (issue #744, Stage 3.6) ===
+  // The lazy reads return at most a configured number of children per folder, and say how many the
+  // folder really has and whether the list holds all of them. The controllers above run with the
+  // default limit, which the fixture never reaches, so the tests that need a small limit call the
+  // annotations service directly.
+  //
+  // Fixture reminder: f holds two folders (f/g, f/h) and two files (f-1.txt, f-2.txt).
+
+  private lazy val annotations = new Neo4jAnnotations(
+    neo4jTestService.neo4jDriver, executionContext, Neo4jQueryLoggingConfig(1.second, logAllQueries = false)
+  )
+
+  private def childrenWithLimit(nodeId: String, maxChildren: Int): TreeNode[WorkspaceEntry] =
+    annotations.getWorkspaceChildren("paul", paulWorkspace.id, Some(nodeId), maxChildren).await() match {
+      case TreeNode(id, name, data, children) => TreeNode(id, name, data, children)
+      case other => fail(s"expected a folder, got $other")
+    }
+
+  private def childCounts(node: TreeNode[WorkspaceEntry]): (Option[Long], Option[Boolean]) = node.data match {
+    case folder: WorkspaceNode => (folder.childCount, folder.childrenComplete)
+    case other => fail(s"expected folder data, got $other")
+  }
+
+  test("children under the limit are complete and carry the true child count") {
+    asUser("paul") { implicit controllers =>
+      insideNode(getWorkspaceNodeChildren(paulWorkspace.id, itemIds.f)) { f =>
+        f.children should have size 4
+        childCounts(f) should be((Some(4L), Some(true)))
+      }
+      insideNode(getWorkspaceRootChildren(paulWorkspace.id)) { root =>
+        childCounts(root) should be((Some(2L), Some(true)))
+      }
+      // an empty folder is complete, with a count of zero
+      val emptyFolder = createWorkspaceFolderAssertingSuccess(paulWorkspace.id, itemIds.`f/h`, "empty")
+      insideNode(getWorkspaceNodeChildren(paulWorkspace.id, emptyFolder)) { folder =>
+        folder.children should be(empty)
+        childCounts(folder) should be((Some(0L), Some(true)))
+      }
+    }
+  }
+
+  test("the eager whole-tree response does not carry the bounded-read fields") {
+    asUser("paul") { implicit controllers =>
+      insideNode(getWorkspace(paulWorkspace.id).rootNode) { root =>
+        childCounts(root) should be((None, None))
+      }
+    }
+  }
+
+  test("children are cut at the limit, folders first then by name, and flagged incomplete") {
+    val two = childrenWithLimit(itemIds.f, maxChildren = 2)
+    two.children.map(_.name) should be(List("f/g", "f/h"))
+    childCounts(two) should be((Some(4L), Some(false)))
+    // the cut children are still real entries: subfolders are lazy placeholders
+    insideChildren(two.children.head)(_ should be(empty))
+
+    val three = childrenWithLimit(itemIds.f, maxChildren = 3)
+    three.children.map(_.name) should be(List("f/g", "f/h", "f-1.txt"))
+    childCounts(three) should be((Some(4L), Some(false)))
+
+    // exactly at the limit nothing is cut, so the folder is complete
+    val four = childrenWithLimit(itemIds.f, maxChildren = 4)
+    four.children.map(_.name) should be(List("f/g", "f/h", "f-1.txt", "f-2.txt"))
+    childCounts(four) should be((Some(4L), Some(true)))
+  }
+
+  test("children order ignores case and breaks ties on id, so a cut returns the same children every time") {
+    val folder = asUser("paul") { implicit controllers =>
+      val folder = createWorkspaceFolderAssertingSuccess(paulWorkspace.id, paulWorkspace.rootNodeId, "ordering")
+      List("b", "A", "a", "C").foreach(createWorkspaceFolderAssertingSuccess(paulWorkspace.id, folder, _))
+      folder
+    }
+
+    val all = childrenWithLimit(folder, maxChildren = 10).children
+    all.map(_.name.toLowerCase) should be(List("a", "a", "b", "c"))
+    // "A" and "a" sort equal by name, so the id decides between them
+    all.take(2).map(_.id) should be(all.take(2).map(_.id).sorted)
+
+    (1 to 3).foreach { _ =>
+      childrenWithLimit(folder, maxChildren = 3).children.map(_.id) should be(all.take(3).map(_.id))
+    }
+  }
+
+  test("ancestors are bounded but always include the child on the path to the target") {
+    // With a limit of one, each ancestor would normally return only its first child. f-g-2.txt is
+    // the second child of f/g, and f/h the second child of f, so both are beyond the limit.
+    val toFile = annotations.getWorkspaceAncestors("paul", paulWorkspace.id, itemIds.`f/g/2.txt`.nodeId, maxChildren = 1).await()
+    toFile.map(_.id) should be(List(paulWorkspace.rootNodeId, itemIds.f, itemIds.`f/g`))
+    insideChildren(toFile(0))(_.map(_.id) should be(List(itemIds.f)))
+    insideChildren(toFile(1))(_.map(_.id) should be(List(itemIds.`f/g`)))
+    insideChildren(toFile(2))(_.map(_.id) should be(List(itemIds.`f/g/2.txt`.nodeId)))
+    insideNode(toFile(1))(childCounts(_) should be((Some(4L), Some(false))))
+    insideNode(toFile(2))(childCounts(_) should be((Some(2L), Some(false))))
+
+    val toFolder = annotations.getWorkspaceAncestors("paul", paulWorkspace.id, itemIds.`f/h/1.txt`.nodeId, maxChildren = 1).await()
+    insideChildren(toFolder(1))(_.map(_.id) should be(List(itemIds.`f/h`)))
+
+    // with room for more, the on-path child comes with the first of the others, not instead of them
+    val roomy = annotations.getWorkspaceAncestors("paul", paulWorkspace.id, itemIds.`f/g/2.txt`.nodeId, maxChildren = 3).await()
+    insideChildren(roomy(1))(_.map(_.name) should contain theSameElementsAs List("f/g", "f/h", "f-1.txt"))
+    insideNode(roomy(2))(childCounts(_) should be((Some(2L), Some(true))))
+  }
+
+  test("ancestors under the default limit are complete") {
+    asUser("paul") { implicit controllers =>
+      getWorkspaceAncestors(paulWorkspace.id, itemIds.`f/g/1.txt`.nodeId).foreach { ancestor =>
+        insideNode(ancestor)(childCounts(_)._2 should contain(true))
+      }
     }
   }
 }

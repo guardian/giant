@@ -103,6 +103,94 @@ describe("workspacesReducer WORKSPACE_MERGE_NODES", () => {
     expect(next.loadedNodeIds).toStrictEqual(["root", "x"]);
   });
 
+  // What the server returns for a folder with more children than its limit (#744 Stage 3.6).
+  const mkIncompleteFolder = (
+    id: string,
+    children: TreeEntry<WorkspaceEntry>[],
+    childCount: number,
+  ): TreeNode<WorkspaceEntry> => ({
+    ...mkFolder(id, children),
+    data: { ...folderData, childCount, childrenComplete: false },
+  });
+
+  test("merges an incomplete response without recording the folder as loaded", () => {
+    const state = mkState({
+      currentWorkspace: mkWorkspace(mkFolder("root", [mkFolder("x", [])])),
+      loadedNodeIds: ["root"],
+    });
+
+    const next = mergeNodes(state, mkIncompleteFolder("x", [mkLeaf("x1")], 3));
+
+    const root = next.currentWorkspace?.rootNode as TreeNode<WorkspaceEntry>;
+    const x = root.children[0] as TreeNode<WorkspaceEntry>;
+    // the children that did arrive are shown, with the true count alongside
+    expect(x.children.map((c) => c.id)).toStrictEqual(["x1"]);
+    expect(x.data).toMatchObject({ childCount: 3, childrenComplete: false });
+    expect(next.loadedNodeIds).toStrictEqual(["root"]);
+  });
+
+  test("demotes a loaded folder that comes back incomplete, and forgets the loaded folders it cut", () => {
+    // x was fully loaded, as were its sub-folders kept and cut. It has since grown past the
+    // server's limit, and the refreshed list no longer reaches cut.
+    const state = mkState({
+      currentWorkspace: mkWorkspace(
+        mkFolder("root", [
+          mkFolder("x", [
+            mkFolder("kept", [mkLeaf("k1")]),
+            mkFolder("cut", [mkLeaf("c1")]),
+          ]),
+        ]),
+      ),
+      loadedNodeIds: ["root", "x", "kept", "cut"],
+    });
+
+    const next = mergeNodes(
+      state,
+      mkIncompleteFolder("x", [mkFolder("kept", [])], 5000),
+    );
+
+    const root = next.currentWorkspace?.rootNode as TreeNode<WorkspaceEntry>;
+    const x = root.children[0] as TreeNode<WorkspaceEntry>;
+    const kept = x.children[0] as TreeNode<WorkspaceEntry>;
+    expect(x.children.map((c) => c.id)).toStrictEqual(["kept"]);
+    // a loaded sub-folder that is still listed keeps its subtree
+    expect(kept.children.map((c) => c.id)).toStrictEqual(["k1"]);
+    expect(next.loadedNodeIds).toStrictEqual(["root", "kept"]);
+  });
+
+  test("records an incomplete folder as loaded once a complete response arrives", () => {
+    const state = mkState({
+      currentWorkspace: mkWorkspace(
+        mkFolder("root", [mkIncompleteFolder("x", [mkLeaf("x1")], 3)]),
+      ),
+      loadedNodeIds: ["root"],
+    });
+
+    const next = mergeNodes(state, {
+      ...mkFolder("x", [mkLeaf("x1"), mkLeaf("x2")]),
+      data: { ...folderData, childCount: 2, childrenComplete: true },
+    });
+
+    expect(next.loadedNodeIds).toStrictEqual(["root", "x"]);
+  });
+
+  test("applies the rest of a batch when one of its folders is incomplete", () => {
+    const state = mkState({
+      currentWorkspace: mkWorkspace(
+        mkFolder("root", [mkFolder("x", []), mkFolder("y", [])]),
+      ),
+      loadedNodeIds: ["root"],
+    });
+
+    const next = mergeNodes(
+      state,
+      mkIncompleteFolder("x", [mkLeaf("x1")], 3),
+      mkFolder("y", [mkLeaf("y1")]),
+    );
+
+    expect(next.loadedNodeIds).toStrictEqual(["root", "y"]);
+  });
+
   test("forgets loaded folders that drop out of the tree, with their descendants", () => {
     // x and its sub-folder y were both expanded; x is then moved or deleted elsewhere, so the
     // refreshed root no longer lists it. Neither id may stay recorded as loaded: if x came back

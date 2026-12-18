@@ -12,7 +12,7 @@ import net.logstash.logback.marker.Markers.append
 import org.joda.time.DateTime
 import play.api.libs.json._
 import play.api.mvc.Action
-import services.{IngestStorage, RemoteIngestConfig, ObjectStorage}
+import services.{IngestStorage, RemoteIngestConfig, ObjectStorage, WorkspacesConfig}
 import services.manifest.Manifest
 import services.observability.PostgresClient
 import services.annotations.Annotations
@@ -88,7 +88,8 @@ class Workspaces(
                   remoteIngestStore: RemoteIngestStore,
                   remoteIngestStorage: IngestStorage,
                   remoteIngestConfig: RemoteIngestConfig,
-                  snsClient: SnsClient
+                  snsClient: SnsClient,
+                  workspacesConfig: WorkspacesConfig
 ) extends AuthApiController with Logging {
 
   def create = ApiAction.attempt(parse.json) { req =>
@@ -192,20 +193,20 @@ class Workspaces(
 
   // The workspace root node and its direct children only (the initial depth-1 load).
   def getRootChildren(workspaceId: String) = ApiAction.attempt { req: UserIdentityRequest[_] =>
-    annotation.getWorkspaceChildren(req.user.username, workspaceId, None)
+    annotation.getWorkspaceChildren(req.user.username, workspaceId, None, workspacesConfig.maxChildrenPerFolder)
       .map(rootNode => Ok(Json.toJson(rootNode)))
   }
 
   // The direct children of a single node, returned as that node with its children populated.
   def getNodeChildren(workspaceId: String, nodeId: String) = ApiAction.attempt { req: UserIdentityRequest[_] =>
-    annotation.getWorkspaceChildren(req.user.username, workspaceId, Some(nodeId))
+    annotation.getWorkspaceChildren(req.user.username, workspaceId, Some(nodeId), workspacesConfig.maxChildrenPerFolder)
       .map(node => Ok(Json.toJson(node)))
   }
 
   // The root → parent path (each ancestor populated with its direct children) for revealing a
   // deep-linked node in one round-trip.
   def getNodeAncestors(workspaceId: String, nodeId: String) = ApiAction.attempt { req: UserIdentityRequest[_] =>
-    annotation.getWorkspaceAncestors(req.user.username, workspaceId, nodeId)
+    annotation.getWorkspaceAncestors(req.user.username, workspaceId, nodeId, workspacesConfig.maxChildrenPerFolder)
       .map(ancestors => Ok(Json.toJson(ancestors)))
   }
 

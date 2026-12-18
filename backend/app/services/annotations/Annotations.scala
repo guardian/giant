@@ -25,12 +25,18 @@ trait Annotations {
   // empty children (the client fetches those on expand); child files carry their processing status
   // inline (a per-file lookup scoped to this folder, so it stays cheap). maybeNodeId = None returns
   // the workspace root node and its top-level children (the initial depth-1 load).
-  def getWorkspaceChildren(currentUser: String, workspaceId: String, maybeNodeId: Option[String]): Attempt[TreeEntry[WorkspaceEntry]]
+  //
+  // At most maxChildren children are returned, folders first and then by name. The node's data
+  // carries the folder's true childCount and childrenComplete, which is false when the list was cut.
+  def getWorkspaceChildren(currentUser: String, workspaceId: String, maybeNodeId: Option[String], maxChildren: Int): Attempt[TreeEntry[WorkspaceEntry]]
 
   // The path from the workspace root down to (but excluding) the given node, root first, with each
   // ancestor populated with its direct children — everything needed to materialise a deep-linked
   // node in the partial tree in a single round-trip. Empty when the node is the root.
-  def getWorkspaceAncestors(currentUser: String, workspaceId: String, nodeId: String): Attempt[List[TreeEntry[WorkspaceEntry]]]
+  //
+  // Each ancestor is bounded to maxChildren children like getWorkspaceChildren, except that the
+  // child on the path to the node is always among them.
+  def getWorkspaceAncestors(currentUser: String, workspaceId: String, nodeId: String, maxChildren: Int): Attempt[List[TreeEntry[WorkspaceEntry]]]
 
   // Workspace-wide totals from one aggregate query (see WorkspaceAggregateStats): the summary header and
   // the polling "is anything processing?" decision, neither of which the client can derive from a

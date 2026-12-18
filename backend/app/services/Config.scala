@@ -114,6 +114,12 @@ case class WorkerConfig(
   def externalOcrForStack(stack: String) = if (useExternalOcrExtractor) useExternalOcrExtractor else stack == "pfi-playground"
 }
 
+case class WorkspacesConfig(
+  // The most children a lazy-loading read returns for one folder (#744 Stage 3.6). A folder with
+  // more comes back flagged as incomplete, never silently cut short.
+  maxChildrenPerFolder: Int
+)
+
 case class Neo4jQueryLoggingConfig(
   slowQueryThreshold: FiniteDuration,
   logAllQueries: Boolean
@@ -222,7 +228,8 @@ case class Config(
                    transcribe: TranscribeConfig,
                    remoteIngest: RemoteIngestConfig,
                    sqs: SQSConfig,
-                   translation: TranslationConfig
+                   translation: TranslationConfig,
+                   workspaces: WorkspacesConfig
 )
 
 object Config {
@@ -242,7 +249,8 @@ object Config {
     raw.as[TranscribeConfig]("transcribe"),
     raw.as[RemoteIngestConfig]("remoteIngest"),
     raw.as[SQSConfig]("sqs"),
-    raw.as[TranslationConfig]("translation")
+    raw.as[TranslationConfig]("translation"),
+    raw.as[WorkspacesConfig]("workspaces")
   )
 
   private def parseAuth(rawAuthConfig: com.typesafe.config.Config): AuthConfig = {

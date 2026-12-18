@@ -23,10 +23,11 @@ export interface WorkspacesState {
   focusedEntry: TreeEntry<WorkspaceEntry> | null;
   expandedNodes: TreeNode<WorkspaceEntry>[];
   entryBeingRenamed: TreeEntry<WorkspaceEntry> | null;
-  // Lazy loading (#744): ids of folder nodes whose children have been fetched. Lets the tree tell a
-  // loaded-but-empty folder from one not yet loaded. On the current eager load every folder is
-  // present, so all folder ids are recorded here; lazy loading (Stage 5) will populate it as
-  // folders are expanded.
+  // Lazy loading (#744): ids of folder nodes whose children have been fetched in full. Lets the
+  // tree tell a loaded-but-empty folder from one not yet loaded. A folder whose response the server
+  // cut at its limit (childrenComplete === false) is never in here, even though some of its
+  // children are in the tree. On the current eager load every folder is present, so all folder ids
+  // are recorded here; lazy loading (Stage 5) will populate it as folders are expanded.
   loadedNodeIds: string[];
 }
 

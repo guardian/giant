@@ -15,6 +15,12 @@ export interface WorkspaceNode extends BaseWorkspaceEntry {
   descendantsProcessingTaskCount: number;
   descendantsProcessingLeafCount: number;
   descendantsFailedCount: number;
+  // Set only on a folder fetched through the bounded lazy-loading reads (#744 Stage 3.6).
+  // childCount is the folder's true number of direct children. childrenComplete is false when the
+  // server cut the list at its limit, so `children` holds only some of them. Both are absent on
+  // the eager whole-tree load, which is always complete.
+  childCount?: number;
+  childrenComplete?: boolean;
 }
 
 export interface WorkspaceLeaf extends BaseWorkspaceEntry {
