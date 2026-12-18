@@ -162,7 +162,7 @@ try {
         : "";
     await writeFile(configFile, baseConfig + "\n" + phaseOverrides);
     const command =
-      run`backend/target/universal/stage/bin/pfi -J-Xms256m -J-Xmx2g -J-XX:ActiveProcessorCount=2 -Dconfig.file=${configFile} -Dlogger.file=${resolve(e2eDir, "setup/logback.xml")} -Dhttp.address=127.0.0.1 -Dhttp.port=19001 -Dpidfile.path=${resolve(runtimeDir, "backend.pid")} > ${resolve(artifacts, `backend-${phase}.log`)} 2>&1`.nothrow();
+      run`backend/target/universal/stage/bin/pfi -J-Xms256m -J-Xmx2g -J-XX:ActiveProcessorCount=2 -Dconfig.file=${configFile} -Dlogger.file=${resolve(e2eDir, "setup/logback.xml")} -Dhttp.address=127.0.0.1 -Dhttp.port=19001 -Dpidfile.path=${resolve(runtimeDir, `backend-${phase}.pid`)} > ${resolve(artifacts, `backend-${phase}.log`)} 2>&1`.nothrow();
     await waitForUrl("http://127.0.0.1:19001/healthcheck", command);
     // Returning the thenable process directly would wait for Giant to exit.
     return { command };
