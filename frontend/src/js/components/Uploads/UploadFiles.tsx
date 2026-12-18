@@ -7,7 +7,6 @@ import FileList from "./FileList";
 import LanguagePicker from "./LanguagePicker";
 import { Button, Form, Progress } from "semantic-ui-react";
 import { getUploadTarget, WorkspaceTarget } from "./UploadTarget";
-import { getCollection } from "../../actions/collections/getCollection";
 import { uploadFileWithNewIngestion } from "../../services/CollectionsApi";
 import history from "../../util/history";
 import { displayRelativePath } from "../../util/workspaceUtils";
@@ -17,7 +16,7 @@ import sortBy from "lodash/sortBy";
 import filesize from "filesize";
 import { Workspace, WorkspaceEntry } from "../../types/Workspaces";
 import { isTreeLeaf, isTreeNode, TreeEntry, TreeNode } from "../../types/Tree";
-import { getWorkspace } from "../../actions/workspaces/getWorkspace";
+import { refreshWorkspaceFolders } from "../../actions/workspaces/refreshWorkspaceFolders";
 import { useDispatch } from "react-redux";
 import { AppActionType } from "../../types/redux/GiantActions";
 
@@ -66,7 +65,6 @@ type Props = {
   username: string;
   workspace: Workspace;
   collections?: Collection[];
-  getResource: typeof getCollection | typeof getWorkspace;
   focusedWorkspaceEntry: TreeEntry<WorkspaceEntry> | null;
   expandedNodes?: TreeNode<WorkspaceEntry>[];
   isAdmin: boolean;
@@ -366,7 +364,7 @@ export default function UploadFiles(props: Props) {
   }, [droppedFiles, onClearDroppedFiles]);
 
   async function onSubmit() {
-    const { username, workspace, collections, getResource } = props;
+    const { username, workspace, collections } = props;
     if (!collections) {
       throw new Error("No collections when submitting upload dialog");
     }
@@ -383,6 +381,7 @@ export default function UploadFiles(props: Props) {
         dismissAndResetModal();
         history.push(`/workspaces/${target.workspace.id}`);
       } else {
+        const targetFolderId = target.workspaceEntry.id;
         await uploadFiles(
           target,
           state.files,
@@ -390,7 +389,9 @@ export default function UploadFiles(props: Props) {
           shouldUseFastLane,
           selectedLanguage,
         ).then(() => {
-          getResource(workspace.id);
+          // New files land in the target folder. If the upload also created folders, their
+          // contents aren't known here and this falls back to reloading the whole workspace.
+          appDispatch(refreshWorkspaceFolders(workspace.id, [targetFolderId]));
         });
       }
     } catch (error) {

@@ -1346,7 +1346,6 @@ class WorkspacesUnconnected extends React.Component<Props, State> {
           deleteWorkspace={this.props.deleteWorkspace}
           takeOwnershipOfWorkspace={this.props.takeOwnershipOfWorkspace}
           collections={this.props.collections}
-          getWorkspaceContents={this.props.getWorkspace}
           focusedEntry={this.props.focusedEntry}
           workspaces={this.props.workspacesMetadata}
           expandedNodes={this.props.expandedNodes}

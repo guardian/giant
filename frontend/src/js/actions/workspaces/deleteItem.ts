@@ -1,5 +1,6 @@
 import { deleteItem as deleteItemApi } from "../../services/WorkspaceApi";
-import { getWorkspace } from "./getWorkspace";
+import { findParentNode } from "../../util/workspaceUtils";
+import { refreshWorkspaceFolders } from "./refreshWorkspaceFolders";
 import { ThunkAction } from "redux-thunk";
 import {
   AppAction,
@@ -13,10 +14,14 @@ export function deleteItem(
   itemId: string,
   onCompleteHandler: (isSuccess: boolean) => void,
 ): ThunkAction<void, GiantState, null, WorkspacesAction | AppAction> {
-  return (dispatch) => {
+  return (dispatch, getState) => {
     return deleteItemApi(workspaceId, itemId)
       .then(() => {
-        dispatch(getWorkspace(workspaceId));
+        const root = getState().workspaces.currentWorkspace?.rootNode;
+        const parent = root && findParentNode(root, itemId);
+        dispatch(
+          refreshWorkspaceFolders(workspaceId, parent ? [parent.id] : []),
+        );
         onCompleteHandler(true);
       })
       .catch((error) => {

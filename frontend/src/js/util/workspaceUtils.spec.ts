@@ -1,6 +1,7 @@
 import {
   findNodeById,
   findParentNode,
+  findParentNodesOfBlob,
   recomputeDescendantCounts,
   workspaceHasProcessingFiles,
 } from "./workspaceUtils";
@@ -72,6 +73,16 @@ describe("findParentNode", () => {
     expect(findParentNode(root, "root")).toBeUndefined();
     expect(findParentNode(root, "nonexistent")).toBeUndefined();
   });
+});
+
+test("findParentNodesOfBlob finds every folder directly holding the blob", () => {
+  const a = makeNode("a", [makeLeaf("copy.pdf", "uri-1")]);
+  const b = makeNode("b", [makeLeaf("other.pdf", "uri-2"), a]);
+  const root = makeNode("root", [makeLeaf("doc.pdf", "uri-1"), b]);
+
+  expect(findParentNodesOfBlob(root, "uri-1")).toEqual([root, a]);
+  expect(findParentNodesOfBlob(root, "uri-2")).toEqual([b]);
+  expect(findParentNodesOfBlob(root, "nonexistent")).toEqual([]);
 });
 
 describe("recomputeDescendantCounts", () => {

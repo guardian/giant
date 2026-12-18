@@ -488,6 +488,24 @@ children read, renaming something in a folder with a capture running would hide 
 - A targeted refresh that fails shows its error and leaves the tree as it was. It does not fall
   back to the full reload, which would most likely fail the same way.
 
+**4c as built.** Frontend only, on the 4b foundation.
+
+- Create folder fetches the new folder in the same batch as its parent, using the id the server
+  already returns, so the folder arrives loaded and nothing falls back.
+- Remove from workspace refreshes the folder the item was in.
+- Delete and reprocess one file act on a blob, which can be in a workspace more than once. They
+  refresh every folder in the store that directly holds a file with that blob's URI.
+- An upload refreshes its target folder when it finishes. An upload that created folders falls
+  back to the full reload under the fully-loaded rule, since their contents are not known.
+- Capture from URL refreshes the folder captured into. With 4a, the response carries the capture's
+  placeholder.
+- "Add to workspace" in the document viewer never refreshed anything: it calls the API directly
+  and the workspace is not on screen. The thunk for it had no callers and is removed.
+
+After 4c the full loader is called by the initial load, the route change, the poll, the manual
+refresh button, the workspace picker in the "Add to workspace" dialog, the fully-loaded fallback,
+reprocess folder, and move and copy, which are 4d.
+
 **Acceptance criteria:**
 
 - No mutation thunk, service callback, upload completion callback, capture completion callback, or

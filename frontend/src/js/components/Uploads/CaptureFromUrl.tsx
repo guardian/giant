@@ -23,6 +23,7 @@ import {
 import { GiantDispatch } from "../../types/redux/GiantDispatch";
 import { bindActionCreators } from "redux";
 import { getWorkspace } from "../../actions/workspaces/getWorkspace";
+import { refreshWorkspaceFolders } from "../../actions/workspaces/refreshWorkspaceFolders";
 import { setNodeAsExpanded } from "../../actions/workspaces/setNodeAsExpanded";
 import { setNodeAsCollapsed } from "../../actions/workspaces/setNodeAsCollapsed";
 import { displayRelativePath } from "../../util/workspaceUtils";
@@ -49,7 +50,7 @@ interface CaptureFromUrlProps {
   setNodeAsCollapsed: (node: TreeNode<WorkspaceEntry>) => void;
   focusedEntry: TreeEntry<WorkspaceEntry> | null;
   setFocusedEntry: (entry: TreeEntry<WorkspaceEntry> | null) => void;
-  refreshWorkspace: (workspaceId: string) => void;
+  refreshWorkspaceFolders: (workspaceId: string, folderIds: string[]) => void;
 
   showError(errorAction: ErrorAction): void;
 }
@@ -70,7 +71,10 @@ export const CaptureFromUrl = connect(
     showError(errorAction: ErrorAction) {
       dispatch(errorAction);
     },
-    refreshWorkspace: bindActionCreators(getWorkspace, dispatch),
+    refreshWorkspaceFolders: bindActionCreators(
+      refreshWorkspaceFolders,
+      dispatch,
+    ),
   }),
 )(({
   withButton,
@@ -84,7 +88,7 @@ export const CaptureFromUrl = connect(
   focusedEntry,
   setFocusedEntry,
   showError,
-  refreshWorkspace,
+  refreshWorkspaceFolders,
 }: CaptureFromUrlProps) => {
   const [isOpen, setIsOpen] = useState(false);
   useEffect(() => {
@@ -188,8 +192,8 @@ export const CaptureFromUrl = connect(
       .finally(() => {
         // ensure the target folder is expanded to show the new job
         setNodeAsExpanded(parentFolder);
-        // refresh the workspace to show the new job
-        refreshWorkspace(currentWorkspace.id);
+        // refresh the target folder to show the new job
+        refreshWorkspaceFolders(currentWorkspace.id, [parentFolder.id]);
         // clear fields ready for next use
         setUrl("");
         setSaveAs("");
