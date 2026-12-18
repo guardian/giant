@@ -32,7 +32,11 @@ export function copyItem(
   return (dispatch) => {
     return copyItemApi(workspaceId, itemId, newWorkspaceId, newParentId)
       .then(() => {
-        dispatch(getWorkspace(workspaceId));
+        // A copy to another workspace changes nothing in this one. Copying within a workspace
+        // isn't offered yet: if it ever lands here, reload as before.
+        if (!newWorkspaceId || newWorkspaceId === workspaceId) {
+          dispatch(getWorkspace(workspaceId));
+        }
       })
       .catch((error) => dispatch(() => errorCopyingItem(error)));
   };

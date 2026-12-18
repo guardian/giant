@@ -506,6 +506,28 @@ After 4c the full loader is called by the initial load, the route change, the po
 refresh button, the workspace picker in the "Add to workspace" dialog, the fully-loaded fallback,
 reprocess folder, and move and copy, which are 4d.
 
+**4d as built.** Frontend only.
+
+- A move refreshes the folders its items left and, when the destination is in the same workspace,
+  the folder they arrived in. The source folders are found once, before anything moves, from each
+  item's actual parent in the store and not from the selection.
+- A bulk move keeps its five parallel batches and its once-a-second throttle. Each throttled call
+  now refreshes the affected folders together in one batch, where it used to reload the tree.
+- A move to another workspace refreshes the source folders only. A copy to another workspace
+  refreshes nothing: the source is unchanged. In both cases the destination is not in the store,
+  and it loads when the user opens it. Copying within a workspace is not offered in the interface;
+  that path keeps the full reload.
+
+Found while doing this and left alone:
+
+- A failed move or copy shows no error. Both thunks dispatch a function that builds the error
+  action and never dispatch the action itself.
+- The copy endpoint reads the source workspace's whole tree once for every item copied
+  (`getWorkspaceContents` in `Workspaces.copyItem`). That is a backend cost on large workspaces
+  that lazy loading does not remove.
+
+With 4d, Stage 4's acceptance criteria are met except where the two agreed exceptions apply.
+
 **Acceptance criteria:**
 
 - No mutation thunk, service callback, upload completion callback, capture completion callback, or

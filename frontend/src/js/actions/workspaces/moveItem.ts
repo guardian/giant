@@ -1,5 +1,6 @@
 import { moveItem as moveItemApi } from "../../services/WorkspaceApi";
-import { getWorkspace } from "./getWorkspace";
+import { findParentNodesOf } from "../../util/workspaceUtils";
+import { refreshWorkspaceFolders } from "./refreshWorkspaceFolders";
 import { ThunkAction } from "redux-thunk";
 import {
   AppAction,
@@ -16,12 +17,23 @@ export function moveItems(
   newParentId?: string,
   onEachSettled?: () => void,
 ): ThunkAction<void, GiantState, null, WorkspacesAction | AppAction> {
-  return async (dispatch) => {
+  return async (dispatch, getState) => {
+    // A move changes the folders the items leave and the one they arrive in. Find the former
+    // before anything moves. The destination is only on screen when it is in this workspace.
+    const root = getState().workspaces.currentWorkspace?.rootNode;
+    const sourceParents = root ? findParentNodesOf(root, new Set(itemIds)) : [];
+    const isWithinWorkspace = !newWorkspaceId || newWorkspaceId === workspaceId;
+    const affectedFolderIds = [
+      ...new Set([
+        ...sourceParents.map(({ id }) => id),
+        ...(isWithinWorkspace && newParentId ? [newParentId] : []),
+      ]),
+    ];
     const throttledCallback = throttle(
       () => {
-        dispatch(getWorkspace(workspaceId));
+        dispatch(refreshWorkspaceFolders(workspaceId, affectedFolderIds));
       },
-      1000, // don't refresh the workspace more than once per second
+      1000, // don't refresh the affected folders more than once per second
     );
     const batchSize = Math.ceil(itemIds.length / 5);
 
