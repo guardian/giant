@@ -1,6 +1,7 @@
 import * as R from "ramda";
 import {
   isWorkspaceLeaf,
+  isWorkspaceNode,
   Workspace,
   WorkspaceEntry,
 } from "../types/Workspaces";
@@ -22,6 +23,97 @@ export function findNodeById(
     }
   }
   return undefined;
+}
+
+// The folder that directly holds the entry with this id, whether that entry is a file or a folder.
+export function findParentNode(
+  root: TreeNode<WorkspaceEntry>,
+  entryId: string,
+): TreeNode<WorkspaceEntry> | undefined {
+  for (const child of root.children) {
+    if (child.id === entryId) {
+      return root;
+    }
+    if (isTreeNode(child)) {
+      const found = findParentNode(child, entryId);
+      if (found) return found;
+    }
+  }
+  return undefined;
+}
+
+const descendantCounts = (children: TreeEntry<WorkspaceEntry>[]) => {
+  const counts = {
+    descendantsLeafCount: 0,
+    descendantsNodeCount: 0,
+    descendantsProcessingTaskCount: 0,
+    descendantsProcessingLeafCount: 0,
+    descendantsFailedCount: 0,
+  };
+  for (const { data } of children) {
+    if (isWorkspaceLeaf(data)) {
+      counts.descendantsLeafCount += 1;
+      if (data.processingStage.type === "processing") {
+        counts.descendantsProcessingTaskCount +=
+          data.processingStage.tasksRemaining;
+        counts.descendantsProcessingLeafCount += 1;
+      } else if (data.processingStage.type === "failed") {
+        counts.descendantsFailedCount += 1;
+      }
+    } else {
+      counts.descendantsLeafCount += data.descendantsLeafCount;
+      counts.descendantsNodeCount += 1 + data.descendantsNodeCount;
+      counts.descendantsProcessingTaskCount +=
+        data.descendantsProcessingTaskCount;
+      counts.descendantsProcessingLeafCount +=
+        data.descendantsProcessingLeafCount;
+      counts.descendantsFailedCount += data.descendantsFailedCount;
+    }
+  }
+  return counts;
+};
+
+// The lazy children reads (#744) return folders with zeroed descendant counts: only the whole-tree
+// load rolls them up, in Neo4jAnnotations.getWorkspaceContents. After such a read is merged into
+// the store, this recomputes the counts the same way for every folder whose whole subtree is
+// loaded. A folder with an unloaded descendant keeps the counts it has, since they can't be known
+// from the store. Folders whose counts don't change keep their object identity.
+export function recomputeDescendantCounts(
+  root: TreeNode<WorkspaceEntry>,
+  loadedNodeIds: ReadonlySet<string>,
+): TreeNode<WorkspaceEntry> {
+  function recompute(folder: TreeNode<WorkspaceEntry>): {
+    folder: TreeNode<WorkspaceEntry>;
+    isFullyLoaded: boolean;
+  } {
+    let isFullyLoaded = loadedNodeIds.has(folder.id);
+    const children = folder.children.map((child) => {
+      if (!isTreeNode(child)) {
+        return child;
+      }
+      const result = recompute(child);
+      isFullyLoaded = isFullyLoaded && result.isFullyLoaded;
+      return result.folder;
+    });
+    const withChildren = children.every((c, i) => c === folder.children[i])
+      ? folder
+      : { ...folder, children };
+
+    const { data } = folder;
+    if (!isFullyLoaded || !isWorkspaceNode(data)) {
+      return { folder: withChildren, isFullyLoaded };
+    }
+    const counts = descendantCounts(children);
+    const isUnchanged = R.whereEq(counts, data);
+    return {
+      folder: isUnchanged
+        ? withChildren
+        : { ...withChildren, data: { ...data, ...counts } },
+      isFullyLoaded,
+    };
+  }
+
+  return recompute(root).folder;
 }
 
 export const findPath = (
@@ -129,7 +221,7 @@ export function workspaceEntryPath(
 }
 
 export function useWorkspaceId(): string | undefined {
-  let match = useRouteMatch("/workspaces/:id");
+  const match = useRouteMatch("/workspaces/:id");
   return (match?.params as any)?.id;
 }
 

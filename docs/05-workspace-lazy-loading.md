@@ -465,6 +465,29 @@ Each lazy read now also runs the workspace's in-progress capture query, as the w
 already does. That query has no index on the workspace id. Check it in the playground rebaseline
 before Stage 5 makes these reads the hot path.
 
+**4b as built.** Frontend only. It needs 4a deployed first: without the placeholders in the
+children read, renaming something in a folder with a capture running would hide that capture.
+
+- `refreshWorkspaceFolders` is the one entry point for a mutation's refresh. It fetches the given
+  folders through the Stage 3 queue, then applies the fully-loaded rule: if a folder is still not
+  loaded afterwards, or a folder to refresh is not in the store, it calls the full loader.
+- The store recomputes folder counts after every merge, with the server's rollup arithmetic, for
+  each folder whose whole subtree is loaded. A folder with an unloaded descendant keeps the counts
+  it has. That case cannot arise before Stage 5, which replaces those counts with "counts pending".
+- A child folder that arrives marked complete, which is a capture's stand-in, is taken as delivered
+  and recorded as loaded, so a running capture does not force the full reload.
+- When a partial refresh or a metadata refresh lands while a whole-tree fetch for the same
+  workspace is in flight, that fetch's response is dropped and the fetch repeated. Repeated
+  mutations during a slow whole-tree fetch therefore delay the poll's result until they stop. The
+  tree stays current through the partial refreshes in the meantime.
+  Only a fetch that began before the refresh was requested is dropped. One that began afterwards
+  read the database after the change was saved, so it is left alone. A sequence number orders the
+  two, not the clock.
+- Rename, sharing, visibility and ownership changes refresh the workspace's metadata only. Rename
+  item refreshes the item's parent.
+- A targeted refresh that fails shows its error and leaves the tree as it was. It does not fall
+  back to the full reload, which would most likely fail the same way.
+
 **Acceptance criteria:**
 
 - No mutation thunk, service callback, upload completion callback, capture completion callback, or

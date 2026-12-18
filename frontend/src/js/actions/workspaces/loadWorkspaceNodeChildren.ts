@@ -8,6 +8,10 @@ import {
 } from "../../types/redux/GiantActions";
 import { GiantState } from "../../types/redux/GiantState";
 import { isTreeNode } from "../../types/Tree";
+import {
+  markWorkspaceChanged,
+  supersedeWorkspaceFetchInProgress,
+} from "./getWorkspace";
 
 const pendingRefreshes = new Map<string, Promise<void>>();
 
@@ -17,6 +21,7 @@ export function loadWorkspaceNodeChildren(
   folders: readonly { id: string; name: string }[],
 ): ThunkAction<Promise<void>, GiantState, null, WorkspacesAction | AppAction> {
   return (dispatch) => {
+    const requestedAt = markWorkspaceChanged();
     const refresh = async () => {
       const nodes = await Promise.all(
         folders.map(({ id, name }) =>
@@ -43,6 +48,7 @@ export function loadWorkspaceNodeChildren(
           workspaceId,
           nodes,
         });
+        supersedeWorkspaceFetchInProgress(workspaceId, requestedAt);
       }
     };
 

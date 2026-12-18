@@ -1,7 +1,7 @@
 import workspaces from "./workspacesReducer";
 import { WorkspacesState } from "../types/redux/GiantState";
 import { WorkspacesActionType } from "../types/redux/GiantActions";
-import { TreeEntry, TreeLeaf, TreeNode } from "../types/Tree";
+import { TreeEntry, TreeLeaf, TreeNode, isTreeNode } from "../types/Tree";
 import {
   Workspace,
   WorkspaceEntry,
@@ -65,6 +65,10 @@ const mkState = (overrides: Partial<WorkspacesState>): WorkspacesState => ({
   loadedNodeIds: [],
   ...overrides,
 });
+
+// The ids in a tree, nested as the tree is, for comparing structure without the folder counts.
+const shape = (entry: TreeEntry<WorkspaceEntry>): unknown =>
+  isTreeNode(entry) ? { [entry.id]: entry.children.map(shape) } : entry.id;
 
 function mergeNodes(
   state: WorkspacesState,
@@ -233,13 +237,80 @@ describe("workspacesReducer WORKSPACE_MERGE_NODES", () => {
           : [freshDestination, freshSource];
       const next = mergeNodes(state, ...nodes);
 
-      expect(next.currentWorkspace?.rootNode.children).toEqual([
-        freshSource,
-        mkFolder("destination", [mkFolder("moved", [nested])]),
+      expect(next.currentWorkspace?.rootNode.children.map(shape)).toEqual([
+        { source: [] },
+        { destination: [{ moved: [{ nested: ["file"] }] }] },
       ]);
       expect(next.loadedNodeIds).toEqual(state.loadedNodeIds);
     },
   );
+
+  // The children reads return every folder with zeroed counts (#744 Stage 4).
+  test("recomputes folder counts up to the root after a merge", () => {
+    const state = mkState({
+      currentWorkspace: mkWorkspace(
+        mkFolder("root", [
+          mkFolder("x", [mkFolder("y", [mkLeaf("y1"), mkLeaf("y2")])]),
+        ]),
+      ),
+      loadedNodeIds: ["root", "x", "y"],
+    });
+
+    const next = mergeNodes(
+      state,
+      mkFolder("x", [mkFolder("y", []), mkLeaf("x1")]),
+    );
+
+    const root = next.currentWorkspace?.rootNode as TreeNode<WorkspaceEntry>;
+    const x = root.children[0] as TreeNode<WorkspaceEntry>;
+    const y = x.children[0] as TreeNode<WorkspaceEntry>;
+    expect(y.data).toMatchObject({ descendantsLeafCount: 2 });
+    expect(x.data).toMatchObject({
+      descendantsLeafCount: 3,
+      descendantsNodeCount: 1,
+    });
+    expect(root.data).toMatchObject({
+      descendantsLeafCount: 3,
+      descendantsNodeCount: 2,
+    });
+  });
+
+  // An in-progress capture's stand-in folder exists only in the response (#744 Stage 4a).
+  test("takes a child folder marked complete as delivered, and records it as loaded", () => {
+    const mkStandIn = (children: TreeEntry<WorkspaceEntry>[]) => ({
+      ...mkFolder("RemoteIngest/1", children),
+      data: {
+        ...folderData,
+        childCount: children.length,
+        childrenComplete: true,
+      },
+    });
+    const state = mkState({
+      currentWorkspace: mkWorkspace(
+        mkFolder("root", [mkStandIn([mkLeaf("task1"), mkLeaf("task2")])]),
+      ),
+      loadedNodeIds: ["root", "RemoteIngest/1"],
+    });
+
+    const next = mergeNodes(
+      state,
+      mkFolder("root", [mkStandIn([mkLeaf("task2")])]),
+    );
+
+    expect(next.currentWorkspace?.rootNode.children.map(shape)).toEqual([
+      { "RemoteIngest/1": ["task2"] },
+    ]);
+    expect(next.loadedNodeIds).toStrictEqual(["root", "RemoteIngest/1"]);
+
+    const fromEmpty = mergeNodes(
+      mkState({
+        currentWorkspace: mkWorkspace(mkFolder("root", [])),
+        loadedNodeIds: ["root"],
+      }),
+      mkFolder("root", [mkStandIn([mkLeaf("task1")])]),
+    );
+    expect(fromEmpty.loadedNodeIds).toStrictEqual(["root", "RemoteIngest/1"]);
+  });
 
   test("is a no-op when the fetched node is no longer in the tree", () => {
     const state = mkState({
@@ -270,6 +341,53 @@ describe("workspacesReducer WORKSPACE_MERGE_NODES", () => {
       type: WorkspacesActionType.WORKSPACE_MERGE_NODES,
       workspaceId: "old-workspace",
       nodes: [mkFolder("moved", [mkLeaf("old")])],
+    });
+
+    expect(next).toBe(state);
+  });
+});
+
+describe("workspacesReducer WORKSPACE_METADATA_RECEIVE", () => {
+  const metadata = {
+    id: "workspace-1",
+    name: "renamed",
+    isPublic: true,
+    tagColor: "#dddddd",
+    owner: user,
+    creator: user,
+    followers: [user],
+  };
+
+  test("updates the workspace's details and its root folder's name, keeping the tree", () => {
+    const x = mkFolder("x", [mkLeaf("x1")]);
+    const state = mkState({
+      currentWorkspace: mkWorkspace(mkFolder("root", [x])),
+      loadedNodeIds: ["root", "x"],
+    });
+
+    const next = workspaces(state, {
+      type: WorkspacesActionType.WORKSPACE_METADATA_RECEIVE,
+      metadata,
+    });
+
+    expect(next.currentWorkspace).toMatchObject({
+      name: "renamed",
+      isPublic: true,
+      followers: [user],
+    });
+    expect(next.currentWorkspace?.rootNode.name).toBe("renamed");
+    expect(next.currentWorkspace?.rootNode.children[0]).toBe(x);
+    expect(next.loadedNodeIds).toBe(state.loadedNodeIds);
+  });
+
+  test("ignores the details of a workspace that is not the one on screen", () => {
+    const state = mkState({
+      currentWorkspace: mkWorkspace(mkFolder("root", [])),
+    });
+
+    const next = workspaces(state, {
+      type: WorkspacesActionType.WORKSPACE_METADATA_RECEIVE,
+      metadata: { ...metadata, id: "another-workspace" },
     });
 
     expect(next).toBe(state);
