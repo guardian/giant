@@ -191,23 +191,32 @@ class Workspaces(
       .map(metadata => Ok(Json.toJson(metadata)))
   }
 
+  // The lazy reads below add the placeholders for in-progress Capture from URL jobs, as `get` does
+  // for the whole tree, so a client that refreshes one folder does not lose them.
+
   // The workspace root node and its direct children only (the initial depth-1 load).
   def getRootChildren(workspaceId: String) = ApiAction.attempt { req: UserIdentityRequest[_] =>
-    annotation.getWorkspaceChildren(req.user.username, workspaceId, None, workspacesConfig.maxChildrenPerFolder)
-      .map(rootNode => Ok(Json.toJson(rootNode)))
+    for {
+      relevantRemoteJobs <- remoteIngestStore.getRelevantRemoteIngestJobs(workspaceId)
+      rootNode <- annotation.getWorkspaceChildren(req.user.username, workspaceId, None, workspacesConfig.maxChildrenPerFolder, relevantRemoteJobs)
+    } yield Ok(Json.toJson(rootNode))
   }
 
   // The direct children of a single node, returned as that node with its children populated.
   def getNodeChildren(workspaceId: String, nodeId: String) = ApiAction.attempt { req: UserIdentityRequest[_] =>
-    annotation.getWorkspaceChildren(req.user.username, workspaceId, Some(nodeId), workspacesConfig.maxChildrenPerFolder)
-      .map(node => Ok(Json.toJson(node)))
+    for {
+      relevantRemoteJobs <- remoteIngestStore.getRelevantRemoteIngestJobs(workspaceId)
+      node <- annotation.getWorkspaceChildren(req.user.username, workspaceId, Some(nodeId), workspacesConfig.maxChildrenPerFolder, relevantRemoteJobs)
+    } yield Ok(Json.toJson(node))
   }
 
   // The root → parent path (each ancestor populated with its direct children) for revealing a
   // deep-linked node in one round-trip.
   def getNodeAncestors(workspaceId: String, nodeId: String) = ApiAction.attempt { req: UserIdentityRequest[_] =>
-    annotation.getWorkspaceAncestors(req.user.username, workspaceId, nodeId, workspacesConfig.maxChildrenPerFolder)
-      .map(ancestors => Ok(Json.toJson(ancestors)))
+    for {
+      relevantRemoteJobs <- remoteIngestStore.getRelevantRemoteIngestJobs(workspaceId)
+      ancestors <- annotation.getWorkspaceAncestors(req.user.username, workspaceId, nodeId, workspacesConfig.maxChildrenPerFolder, relevantRemoteJobs)
+    } yield Ok(Json.toJson(ancestors))
   }
 
   // Workspace-wide totals (file/folder/processing/failed counts) for the summary header and polling.

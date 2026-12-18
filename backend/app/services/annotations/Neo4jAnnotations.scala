@@ -373,7 +373,7 @@ class Neo4jAnnotations(driver: Driver, executionContext: ExecutionContext, query
     }
   }
 
-  override def getWorkspaceChildren(currentUser: String, workspaceId: String, maybeNodeId: Option[String], maxChildren: Int): Attempt[TreeEntry[WorkspaceEntry]] = attemptTransaction { tx =>
+  override def getWorkspaceChildren(currentUser: String, workspaceId: String, maybeNodeId: Option[String], maxChildren: Int, remoteIngestsToMixin: List[RemoteIngest] = List.empty): Attempt[TreeEntry[WorkspaceEntry]] = attemptTransaction { tx =>
     // The parent is always selected by id, an index seek on the WorkspaceNode.id uniqueness
     // constraint. With no node id given the parent is the workspace root, whose id comes from
     // findRootNodeId. Matching the root inline instead, as `parent.id = $nodeId OR NOT
@@ -401,7 +401,7 @@ class Neo4jAnnotations(driver: Driver, executionContext: ExecutionContext, query
         case Nil =>
           Attempt.Left(NotFoundFailure(s"Folder ${maybeNodeId.getOrElse("<root>")} not found in workspace $workspaceId"))
         case rows =>
-          Attempt.Right(buildLazyParentNode(rows, maxChildren))
+          mixInRemoteIngests(tx, buildLazyParentNode(rows, maxChildren), remoteIngestsToMixin)
       }
     }
   }
@@ -410,7 +410,7 @@ class Neo4jAnnotations(driver: Driver, executionContext: ExecutionContext, query
   // this improves performance (avoiding a mega cartesian product of path rows x children rows x todo rows)
   // it also means the second query doesn't have to worry about auth, and we can short circuit early if there are
   // no ids found
-  override def getWorkspaceAncestors(currentUser: String, workspaceId: String, nodeId: String, maxChildren: Int): Attempt[List[TreeEntry[WorkspaceEntry]]] = attemptTransaction { tx =>
+  override def getWorkspaceAncestors(currentUser: String, workspaceId: String, nodeId: String, maxChildren: Int, remoteIngestsToMixin: List[RemoteIngest] = List.empty): Attempt[List[TreeEntry[WorkspaceEntry]]] = attemptTransaction { tx =>
     // Step 1: confirm the node is visible to this user and get the ordered ancestor ids (root first,
     // excluding the node itself). Walking up the single PARENT chain is O(depth), no fan-out.
     tx.run(
@@ -459,10 +459,11 @@ class Neo4jAnnotations(driver: Driver, executionContext: ExecutionContext, query
                 "maxChildren", Int.box(maxChildren),
                 "pinnedChildIds", onPathChildIds.toArray
               )
-            ).map { childrenSummary =>
+            ).flatMap { childrenSummary =>
               val rowsByParentId = childrenSummary.list().asScala.toList.groupBy(_.get("parent").get("id").asString())
               // Return one populated TreeNode per ancestor, preserving the root-first order.
-              ancestorIds.flatMap(id => rowsByParentId.get(id).map(buildLazyParentNode(_, maxChildren)))
+              val ancestors = ancestorIds.flatMap(id => rowsByParentId.get(id).map(buildLazyParentNode(_, maxChildren)))
+              Attempt.traverse(ancestors)(mixInRemoteIngests(tx, _, remoteIngestsToMixin))
             }
           }
       }
@@ -563,6 +564,63 @@ class Neo4jAnnotations(driver: Driver, executionContext: ExecutionContext, query
       ),
       children = children
     )
+  }
+
+  // Add the placeholders for in-progress Capture from URL jobs to a folder read by the lazy reads,
+  // as getWorkspaceContents does for the whole tree (#744 Stage 4a). Without them a client that
+  // refreshes one folder would lose the placeholders the whole-tree load had put there.
+  //
+  // A job captures into a folder named after its title, inside the folder the user chose. The
+  // placeholders are one leaf per unfinished task, and they sit in that title folder. So for the
+  // folder being read there are two cases, matching where the whole-tree load puts them:
+  //  - It is the folder the user chose and nothing in it has the job's title yet: it gains a
+  //    stand-in title folder holding the task leaves. That folder is not in the database, so its
+  //    children come with it and it is marked complete; there is nothing more to fetch for it.
+  //  - It is the title folder itself: it gains the task leaves directly.
+  //
+  // The name check for the first case asks the database, not the children already read, because a
+  // folder over the limit may hold the title folder beyond the cut.
+  private def mixInRemoteIngests(tx: AttemptWrappedTransaction, folder: TreeNode[WorkspaceEntry], remoteIngests: List[RemoteIngest]): Attempt[TreeEntry[WorkspaceEntry]] = {
+    val capturedIntoFolder = remoteIngests.filter(_.parentFolderId == folder.id)
+    val capturedAsFolder = remoteIngests.filter { job =>
+      folder.data.maybeParentId.contains(job.parentFolderId) && folder.name.equalsIgnoreCase(job.title)
+    }
+
+    val existingNamesToIds: Attempt[List[(String, String)]] =
+      if (capturedIntoFolder.isEmpty) {
+        Attempt.Right(List.empty)
+      } else {
+        tx.run(
+          """MATCH (child :WorkspaceNode)-[:PARENT]->(:WorkspaceNode { id: $folderId })
+            |WHERE toLower(child.name) IN $titles
+            |RETURN child.name AS name, child.id AS id
+            |ORDER BY id""".stripMargin,
+          parameters("folderId", folder.id, "titles", capturedIntoFolder.map(_.title.toLowerCase).toArray)
+        ).map(_.list().asScala.toList.map(r => r.get("name").asString() -> r.get("id").asString()))
+      }
+
+    existingNamesToIds.map[TreeEntry[WorkspaceEntry]] { namesToIds =>
+      val standInFolders = capturedIntoFolder.flatMap { job =>
+        val entries = job.asSyntheticEntries((_, title) => namesToIds.collectFirst { case (name, id) if name.equalsIgnoreCase(title) => id })
+        val taskLeaves = entries.collect { case leaf: TreeLeaf[WorkspaceEntry] => leaf }
+        entries.collect {
+          case TreeNode(id, name, data: WorkspaceNode, _) =>
+            TreeNode[WorkspaceEntry](id, name, data.copy(childCount = Some(taskLeaves.size.toLong), childrenComplete = Some(true)), taskLeaves)
+        }
+      }
+      val taskLeaves = capturedAsFolder.flatMap(_.asSyntheticEntries((_, _) => Some(folder.id)))
+      val placeholders = standInFolders ++ taskLeaves
+
+      folder.data match {
+        case data: WorkspaceNode if placeholders.nonEmpty =>
+          folder.copy(
+            // childCount stays the number of children the response describes, placeholders included
+            data = data.copy(childCount = data.childCount.map(_ + placeholders.size)),
+            children = folder.children ++ placeholders
+          )
+        case _ => folder
+      }
+    }
   }
 
   override def insertWorkspace(username: String, id: String, name: String, isPublic: Boolean, tagColor: String): Attempt[Unit] = attemptTransaction { tx =>
