@@ -1,5 +1,5 @@
 import { addFolderToWorkspace as addFolderToWorkspaceApi } from "../../services/WorkspaceApi";
-import { getWorkspace } from "./getWorkspace";
+import { refreshWorkspaceFolders } from "./refreshWorkspaceFolders";
 import { ThunkAction } from "redux-thunk";
 import {
   AppAction,
@@ -15,9 +15,12 @@ export function addFolderToWorkspace(
 ): ThunkAction<void, GiantState, null, WorkspacesAction | AppAction> {
   return (dispatch) => {
     return addFolderToWorkspaceApi(workspaceId, parentId, name)
-      .then(() => {
-        dispatch(getWorkspace(workspaceId));
-      })
+      .then(({ id }: { id: string }) =>
+        // The new folder is fetched along with its parent, so that it arrives loaded (and empty).
+        dispatch(
+          refreshWorkspaceFolders(workspaceId, [parentId], [{ id, name }]),
+        ),
+      )
       .catch((error) => dispatch(errorAddingFolder(error)));
   };
 }

@@ -1,5 +1,5 @@
 import { deleteResourceFromWorkspace as deleteResourceFromWorkspaceApi } from "../../services/WorkspaceApi";
-import { getWorkspace } from "./getWorkspace";
+import { refreshParentsOfBlob } from "./refreshWorkspaceFolders";
 import { ThunkAction } from "redux-thunk";
 import {
   AppAction,
@@ -16,7 +16,7 @@ export function deleteResourceFromWorkspace(
   return (dispatch) => {
     return deleteResourceFromWorkspaceApi(workspaceId, blobUri)
       .then(() => {
-        dispatch(getWorkspace(workspaceId));
+        dispatch(refreshParentsOfBlob(workspaceId, blobUri));
         onCompleteHandler(true);
       })
       .catch((error) => {

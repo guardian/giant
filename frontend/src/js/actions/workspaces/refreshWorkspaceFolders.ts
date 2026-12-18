@@ -2,7 +2,7 @@ import { ThunkAction } from "redux-thunk";
 import { AppAction, WorkspacesAction } from "../../types/redux/GiantActions";
 import { GiantState } from "../../types/redux/GiantState";
 import { collectNodeIds } from "../../util/treeUtils";
-import { findNodeById } from "../../util/workspaceUtils";
+import { findNodeById, findParentNodesOfBlob } from "../../util/workspaceUtils";
 import { getWorkspace } from "./getWorkspace";
 import { loadWorkspaceNodeChildren } from "./loadWorkspaceNodeChildren";
 
@@ -15,9 +15,13 @@ import { loadWorkspaceNodeChildren } from "./loadWorkspaceNodeChildren";
 //  - a folder to refresh isn't in the store (or the workspace isn't the one on screen);
 //  - the refresh leaves a folder unloaded, because the server cut a response at its limit or the
 //    response holds a new folder whose contents aren't known.
+//
+// A folder the mutation itself just created is not in the store yet. Pass it as `createdFolders`
+// and it is fetched in the same batch as its parent, so it arrives loaded.
 export function refreshWorkspaceFolders(
   workspaceId: string,
   folderIds: readonly string[],
+  createdFolders: readonly { id: string; name: string }[] = [],
 ): ThunkAction<Promise<void>, GiantState, null, WorkspacesAction | AppAction> {
   return async (dispatch, getState) => {
     const workspace = getState().workspaces.currentWorkspace;
@@ -30,7 +34,9 @@ export function refreshWorkspaceFolders(
       return;
     }
 
-    await dispatch(loadWorkspaceNodeChildren(workspaceId, folders));
+    await dispatch(
+      loadWorkspaceNodeChildren(workspaceId, [...folders, ...createdFolders]),
+    );
 
     const { currentWorkspace, loadedNodeIds } = getState().workspaces;
     if (currentWorkspace?.id === workspaceId) {
@@ -42,5 +48,22 @@ export function refreshWorkspaceFolders(
         dispatch(getWorkspace(workspaceId));
       }
     }
+  };
+}
+
+// Refresh every folder that directly holds a file with this blob URI, after a change to the blob.
+export function refreshParentsOfBlob(
+  workspaceId: string,
+  blobUri: string,
+): ThunkAction<Promise<void>, GiantState, null, WorkspacesAction | AppAction> {
+  return (dispatch, getState) => {
+    const root = getState().workspaces.currentWorkspace?.rootNode;
+    const parents = root ? findParentNodesOfBlob(root, blobUri) : [];
+    return dispatch(
+      refreshWorkspaceFolders(
+        workspaceId,
+        parents.map(({ id }) => id),
+      ),
+    );
   };
 }

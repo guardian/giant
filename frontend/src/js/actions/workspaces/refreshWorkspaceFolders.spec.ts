@@ -1,4 +1,7 @@
 import {
+  addFolderToWorkspace as addFolderToWorkspaceApi,
+  deleteItem as deleteItemApi,
+  deleteResourceFromWorkspace as deleteResourceFromWorkspaceApi,
   getWorkspace as getWorkspaceApi,
   getWorkspaceMetadata,
   getWorkspaceNodeChildren,
@@ -14,12 +17,18 @@ import {
   WorkspaceNode,
 } from "../../types/Workspaces";
 import { GiantState, WorkspacesState } from "../../types/redux/GiantState";
+import { reprocessBlob as reprocessBlobApi } from "../../services/BlobApi";
+import { addFolderToWorkspace } from "./addFolderToWorkspace";
+import { deleteItem } from "./deleteItem";
+import { deleteResourceFromWorkspace } from "./deleteResourceFromWorkspace";
 import { getWorkspace } from "./getWorkspace";
+import { reprocessBlob } from "./reprocessBlob";
 import { refreshWorkspaceFolders } from "./refreshWorkspaceFolders";
 import { renameItem } from "./renameItem";
 import { renameWorkspace } from "./renameWorkspace";
 
 vi.mock("../../services/WorkspaceApi");
+vi.mock("../../services/BlobApi");
 
 const fetchWorkspace = vi.mocked(getWorkspaceApi);
 const fetchChildren = vi.mocked(getWorkspaceNodeChildren);
@@ -44,14 +53,18 @@ const folder = (
   children,
   data: { ...folderData, ...data },
 });
-const file = (id: string, name = id): TreeEntry<WorkspaceEntry> => ({
+const file = (
+  id: string,
+  name = id,
+  uri = `uri-${id}`,
+): TreeEntry<WorkspaceEntry> => ({
   id,
   name,
   isExpandable: false,
   data: {
     addedBy: user,
     processingStage: { type: "processed" },
-    uri: `uri-${id}`,
+    uri,
     mimeType: "text/plain",
   },
 });
@@ -85,7 +98,8 @@ function storeWith(rootNode: TreeNode<WorkspaceEntry>) {
     return action;
   };
   const tree = () => shape(getState().workspaces.currentWorkspace!.rootNode);
-  return { dispatch, getState, tree };
+  const loadedNodeIds = () => getState().workspaces.loadedNodeIds;
+  return { dispatch, getState, tree, loadedNodeIds };
 }
 
 beforeEach(() => {
@@ -210,6 +224,91 @@ test("renameItem refreshes the renamed item's parent folder", async () => {
   expect(fetchChildren.mock.calls).toEqual([["workspace", "x"]]);
   expect(fetchWorkspace).not.toHaveBeenCalled();
   expect(tree()).toEqual({ root: [{ x: ["renamed"] }] });
+});
+
+test("addFolderToWorkspace fetches the new folder with its parent, so it arrives loaded", async () => {
+  const { dispatch, tree, loadedNodeIds } = storeWith(
+    folder("root", [folder("x")]),
+  );
+  vi.mocked(addFolderToWorkspaceApi).mockResolvedValue({ id: "new" });
+  fetchChildren.mockImplementation(async (_, id) =>
+    id === "x" ? folder("x", [folder("new")]) : folder("new"),
+  );
+
+  await dispatch(addFolderToWorkspace("workspace", "x", "new"));
+
+  expect(fetchChildren.mock.calls).toEqual([
+    ["workspace", "x"],
+    ["workspace", "new"],
+  ]);
+  expect(fetchWorkspace).not.toHaveBeenCalled();
+  expect(tree()).toEqual({ root: [{ x: [{ new: [] }] }] });
+  expect(loadedNodeIds()).toEqual(["root", "x", "new"]);
+});
+
+test("deleteItem refreshes the folder the item was in", async () => {
+  const { dispatch, tree, loadedNodeIds } = storeWith(
+    folder("root", [folder("x", [folder("y", [file("y1")]), file("x1")])]),
+  );
+  vi.mocked(deleteItemApi).mockResolvedValue(new Response());
+  fetchChildren.mockResolvedValue(folder("x", [file("x1")]));
+  const onComplete = vi.fn();
+
+  await dispatch(deleteItem("workspace", "y", onComplete));
+  await vi.waitFor(() => expect(tree()).toEqual({ root: [{ x: ["x1"] }] }));
+
+  expect(onComplete).toHaveBeenCalledWith(true);
+  expect(fetchChildren.mock.calls).toEqual([["workspace", "x"]]);
+  expect(fetchWorkspace).not.toHaveBeenCalled();
+  expect(loadedNodeIds()).toEqual(["root", "x"]);
+});
+
+describe("a change to a blob refreshes every folder holding it, and no other", () => {
+  const storeWithBlobTwice = () =>
+    storeWith(
+      folder("root", [
+        folder("x", [file("x1", "x1", "blob")]),
+        folder("y", [file("y1", "y1", "blob")]),
+        folder("z", [file("z1")]),
+      ]),
+    );
+
+  test("deleteResourceFromWorkspace", async () => {
+    const { dispatch, tree } = storeWithBlobTwice();
+    vi.mocked(deleteResourceFromWorkspaceApi).mockResolvedValue(new Response());
+    fetchChildren.mockImplementation(async (_, id) => folder(id));
+    const onComplete = vi.fn();
+
+    await dispatch(
+      deleteResourceFromWorkspace("workspace", "blob", onComplete),
+    );
+    await vi.waitFor(() =>
+      expect(tree()).toEqual({ root: [{ x: [] }, { y: [] }, { z: ["z1"] }] }),
+    );
+
+    expect(onComplete).toHaveBeenCalledWith(true);
+    expect(fetchChildren.mock.calls).toEqual([
+      ["workspace", "x"],
+      ["workspace", "y"],
+    ]);
+    expect(fetchWorkspace).not.toHaveBeenCalled();
+  });
+
+  test("reprocessBlob", async () => {
+    const { dispatch } = storeWithBlobTwice();
+    vi.mocked(reprocessBlobApi).mockResolvedValue(true);
+    fetchChildren.mockImplementation(async (_, id) =>
+      folder(id, [file(`${id}1`, `${id}1`, "blob")]),
+    );
+
+    await dispatch(reprocessBlob("workspace", "blob"));
+
+    expect(fetchChildren.mock.calls).toEqual([
+      ["workspace", "x"],
+      ["workspace", "y"],
+    ]);
+    expect(fetchWorkspace).not.toHaveBeenCalled();
+  });
 });
 
 test("renameWorkspace refreshes the workspace's details without reloading its tree", async () => {

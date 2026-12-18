@@ -1,6 +1,5 @@
 import React, { useState } from "react";
 import {
-  WorkspaceMetadata,
   WorkspaceEntry,
   Workspace,
   isWorkspaceNode,
@@ -15,7 +14,6 @@ import { deleteWorkspace } from "../../actions/workspaces/deleteWorkspace";
 import UploadFiles, { DroppedFilesInfo } from "../Uploads/UploadFiles";
 import { Collection } from "../../types/Collection";
 import { TreeEntry, TreeNode } from "../../types/Tree";
-import { getWorkspace } from "../../actions/workspaces/getWorkspace";
 import ShareWorkspaceModal from "./ShareWorkspaceModal";
 import { MdSearch } from "react-icons/md";
 import TakeOwnershipOfWorkspaceModal from "./TakeOwnershipOfWorkspaceModal";
@@ -38,9 +36,7 @@ type Props = {
   deleteWorkspace: typeof deleteWorkspace;
   takeOwnershipOfWorkspace: typeof takeOwnershipOfWorkspace;
   collections: Collection[];
-  getWorkspaceContents: typeof getWorkspace;
   focusedEntry: TreeEntry<WorkspaceEntry> | null;
-  workspaces: WorkspaceMetadata[];
   expandedNodes: TreeNode<WorkspaceEntry>[];
   isAdmin: boolean;
   clearFocus: () => void;
@@ -62,9 +58,7 @@ export default function WorkspaceSummary({
   deleteWorkspace,
   takeOwnershipOfWorkspace,
   collections,
-  getWorkspaceContents,
   focusedEntry,
-  workspaces,
   expandedNodes,
   isAdmin,
   clearFocus,
@@ -155,7 +149,6 @@ export default function WorkspaceSummary({
         username={currentUser.username}
         workspace={workspace}
         collections={collections}
-        getResource={getWorkspaceContents}
         focusedWorkspaceEntry={focusedEntry}
         expandedNodes={expandedNodes}
         isAdmin={isAdmin}

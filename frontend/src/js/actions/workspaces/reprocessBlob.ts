@@ -6,7 +6,7 @@ import {
   AppActionType,
   WorkspacesAction,
 } from "../../types/redux/GiantActions";
-import { getWorkspace } from "./getWorkspace";
+import { refreshParentsOfBlob } from "./refreshWorkspaceFolders";
 
 export function reprocessBlob(
   workspaceID: string,
@@ -14,7 +14,7 @@ export function reprocessBlob(
 ): ThunkAction<void, GiantState, null, WorkspacesAction | AppAction> {
   return (dispatch) => {
     return reprocessBlobApi(itemId)
-      .then(() => dispatch(getWorkspace(workspaceID)))
+      .then(() => dispatch(refreshParentsOfBlob(workspaceID, itemId)))
       .catch((error) => dispatch(errorReprocessingBlob(error)));
   };
 }

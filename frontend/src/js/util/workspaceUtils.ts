@@ -42,6 +42,23 @@ export function findParentNode(
   return undefined;
 }
 
+// The folders that directly hold a file with this blob URI. The same blob can be in a workspace
+// more than once.
+export function findParentNodesOfBlob(
+  root: TreeNode<WorkspaceEntry>,
+  blobUri: string,
+): TreeNode<WorkspaceEntry>[] {
+  const holdsBlob = root.children.some(
+    ({ data }) => isWorkspaceLeaf(data) && data.uri === blobUri,
+  );
+  return [
+    ...(holdsBlob ? [root] : []),
+    ...root.children
+      .filter(isTreeNode)
+      .flatMap((child) => findParentNodesOfBlob(child, blobUri)),
+  ];
+}
+
 const descendantCounts = (children: TreeEntry<WorkspaceEntry>[]) => {
   const counts = {
     descendantsLeafCount: 0,
