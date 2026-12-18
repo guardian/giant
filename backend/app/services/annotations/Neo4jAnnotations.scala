@@ -269,24 +269,49 @@ class Neo4jAnnotations(driver: Driver, executionContext: ExecutionContext, query
     """MATCH (workspace: Workspace { id: $id })
       |WHERE (:User { username: $currentUser })-[:FOLLOWING|OWNS]->(workspace) OR workspace.isPublic""".stripMargin
 
-  // The OPTIONAL MATCHes + RETURN that buildLazyParentNode reads, to assemble a parent folder and its
-  // direct children with inline processing status. Shared verbatim by getWorkspaceChildren and
+  // Which of a folder's children a bounded read returns, and in what order (#744 Stage 3.6). The
+  // order has to be total so that the same children come back every time: any child named in
+  // $pinnedChildIds first (see getWorkspaceAncestors), then folders before files so a folder cut at
+  // the limit keeps its subfolders reachable, then by name, with the unique id as the tie-break.
+  private val childOrder: String =
+    "child.id IN $pinnedChildIds DESC, child.type = 'file', toLower(child.name), child.id"
+
+  // The MATCHes + RETURN that buildLazyParentNode reads, to assemble a parent folder and its direct
+  // children with inline processing status. Shared verbatim by getWorkspaceChildren and
   // getWorkspaceAncestors so their row shape can't drift — buildLazyParentNode consumes both. Expects
-  // `workspace` and `parent` to be bound by the clauses prepended to it.
+  // `workspace` and `parent` to be bound by the clauses prepended to it, and the $maxChildren and
+  // $pinnedChildIds parameters.
+  //
+  // At most $maxChildren children are returned per parent. The limit is applied inside the subquery,
+  // before the per-child creator, remote ingest and status lookups, so those are only paid for the
+  // children that are returned. Choosing them still reads the type and name of every child, so the
+  // cost of the query grows with the size of the folder even though the response does not.
+  //
+  // childCount is the parent's true number of direct children. It is written as a bare relationship
+  // count so that Neo4j answers it from the node's degree without visiting the children.
   private val childrenWithStatusClause: String =
-    """MATCH (parent)<-[:CREATED]-(parentCreator :User)
+    s"""MATCH (parent)<-[:CREATED]-(parentCreator :User)
       |OPTIONAL MATCH (parent)-[:PARENT]->(parentParent :WorkspaceNode)
       |OPTIONAL MATCH (parent)-[:FROM]->(parentRemoteIngest :RemoteIngest)
-      |OPTIONAL MATCH (workspace)<-[:PART_OF]-(child :WorkspaceNode)-[:PARENT]->(parent)
+      |WITH workspace, parent, parentCreator, parentParent, parentRemoteIngest,
+      |     COUNT { (parent)<-[:PARENT]-() } AS childCount
+      |OPTIONAL CALL (workspace, parent) {
+      |  MATCH (workspace)<-[:PART_OF]-(child :WorkspaceNode)-[:PARENT]->(parent)
+      |  RETURN child
+      |  ORDER BY $childOrder
+      |  LIMIT $$maxChildren
+      |}
       |OPTIONAL MATCH (child)<-[:CREATED]-(childCreator :User)
       |OPTIONAL MATCH (child)-[:FROM]->(childRemoteIngest :RemoteIngest)
       |OPTIONAL MATCH (:Resource { uri: child.uri })<-[todo:TODO|PROCESSING_EXTERNALLY]-(:Extractor)
       |RETURN parent, parentCreator, parentParent.id AS parentParentId,
       |       parentRemoteIngest.url AS parentCapturedFromURL,
+      |       childCount,
       |       child, childCreator, childRemoteIngest.url AS childCapturedFromURL,
       |       count(todo) AS numberOfTodos,
       |       collect(todo)[0].note AS note,
-      |       EXISTS { (:Resource { uri: child.uri })<-[:EXTRACTION_FAILURE]-(:Extractor) } AS hasFailures""".stripMargin
+      |       EXISTS { (:Resource { uri: child.uri })<-[:EXTRACTION_FAILURE]-(:Extractor) } AS hasFailures
+      |ORDER BY $childOrder""".stripMargin
 
   // The id of a workspace's root folder, for a user who may read the workspace.
   //
@@ -348,7 +373,7 @@ class Neo4jAnnotations(driver: Driver, executionContext: ExecutionContext, query
     }
   }
 
-  override def getWorkspaceChildren(currentUser: String, workspaceId: String, maybeNodeId: Option[String]): Attempt[TreeEntry[WorkspaceEntry]] = attemptTransaction { tx =>
+  override def getWorkspaceChildren(currentUser: String, workspaceId: String, maybeNodeId: Option[String], maxChildren: Int): Attempt[TreeEntry[WorkspaceEntry]] = attemptTransaction { tx =>
     // The parent is always selected by id, an index seek on the WorkspaceNode.id uniqueness
     // constraint. With no node id given the parent is the workspace root, whose id comes from
     // findRootNodeId. Matching the root inline instead, as `parent.id = $nodeId OR NOT
@@ -364,13 +389,19 @@ class Neo4jAnnotations(driver: Driver, executionContext: ExecutionContext, query
     ).mkString("\n")
 
     maybeNodeId.fold(findRootNodeId(tx, currentUser, workspaceId, allowAmbiguousRead = true))(Attempt.Right(_)).flatMap { nodeId =>
-      tx.run(query, parameters("currentUser", currentUser, "id", workspaceId, "nodeId", nodeId))
+      tx.run(query, parameters(
+        "currentUser", currentUser,
+        "id", workspaceId,
+        "nodeId", nodeId,
+        "maxChildren", Int.box(maxChildren),
+        "pinnedChildIds", Array.empty[String]
+      ))
     }.flatMap { summary =>
       summary.list().asScala.toList match {
         case Nil =>
           Attempt.Left(NotFoundFailure(s"Folder ${maybeNodeId.getOrElse("<root>")} not found in workspace $workspaceId"))
         case rows =>
-          Attempt.Right(buildLazyParentNode(rows))
+          Attempt.Right(buildLazyParentNode(rows, maxChildren))
       }
     }
   }
@@ -379,7 +410,7 @@ class Neo4jAnnotations(driver: Driver, executionContext: ExecutionContext, query
   // this improves performance (avoiding a mega cartesian product of path rows x children rows x todo rows)
   // it also means the second query doesn't have to worry about auth, and we can short circuit early if there are
   // no ids found
-  override def getWorkspaceAncestors(currentUser: String, workspaceId: String, nodeId: String): Attempt[List[TreeEntry[WorkspaceEntry]]] = attemptTransaction { tx =>
+  override def getWorkspaceAncestors(currentUser: String, workspaceId: String, nodeId: String, maxChildren: Int): Attempt[List[TreeEntry[WorkspaceEntry]]] = attemptTransaction { tx =>
     // Step 1: confirm the node is visible to this user and get the ordered ancestor ids (root first,
     // excluding the node itself). Walking up the single PARENT chain is O(depth), no fan-out.
     tx.run(
@@ -409,6 +440,11 @@ class Neo4jAnnotations(driver: Driver, executionContext: ExecutionContext, query
           } else {
             // Step 2: fetch the direct children (with inline status) of every ancestor in one query.
             // Access is already authorised by step 1 within this transaction, so no re-check needed.
+            //
+            // Each ancestor's children are bounded like any other read, but the point of this call
+            // is to reveal the target, so the child that continues the path is pinned to the front
+            // of the order and is returned however far down a large folder it would otherwise sort.
+            val onPathChildIds = ancestorIds.tail :+ nodeId
             val childrenQuery = List(
               """MATCH (workspace: Workspace { id: $id })
                 |MATCH (workspace)<-[:PART_OF]-(parent :WorkspaceNode)
@@ -419,12 +455,14 @@ class Neo4jAnnotations(driver: Driver, executionContext: ExecutionContext, query
               childrenQuery,
               parameters(
                 "id", workspaceId,
-                "parentIds", ancestorIds.toArray
+                "parentIds", ancestorIds.toArray,
+                "maxChildren", Int.box(maxChildren),
+                "pinnedChildIds", onPathChildIds.toArray
               )
             ).map { childrenSummary =>
               val rowsByParentId = childrenSummary.list().asScala.toList.groupBy(_.get("parent").get("id").asString())
               // Return one populated TreeNode per ancestor, preserving the root-first order.
-              ancestorIds.flatMap(id => rowsByParentId.get(id).map(buildLazyParentNode))
+              ancestorIds.flatMap(id => rowsByParentId.get(id).map(buildLazyParentNode(_, maxChildren)))
             }
           }
       }
@@ -475,8 +513,13 @@ class Neo4jAnnotations(driver: Driver, executionContext: ExecutionContext, query
   // that share the same parent. The parent's own data comes from the first row; children come from
   // every row with a non-null child. Roll-up counts stay 0 — the client computes them where a
   // subtree is fully loaded and shows "counts pending" otherwise (issue #744).
-  private def buildLazyParentNode(rows: List[Record]): TreeNode[WorkspaceEntry] = {
+  //
+  // The rows hold at most maxChildren children, so the node also says how many children the folder
+  // really has and whether these are all of them. The client must not treat a folder as loaded
+  // when they are not.
+  private def buildLazyParentNode(rows: List[Record], maxChildren: Int): TreeNode[WorkspaceEntry] = {
     val firstRow = rows.head
+    val childCount = firstRow.get("childCount").asLong()
     val parentValue = firstRow.get("parent")
     val parentId = parentValue.get("id").asString()
     val parentCreator = DBUser.fromNeo4jValue(firstRow.get("parentCreator")).toPartial
@@ -514,7 +557,9 @@ class Neo4jAnnotations(driver: Driver, executionContext: ExecutionContext, query
         descendantsNodeCount = 0,
         descendantsProcessingTaskCount = 0,
         descendantsProcessingLeafCount = 0,
-        descendantsFailedCount = 0
+        descendantsFailedCount = 0,
+        childCount = Some(childCount),
+        childrenComplete = Some(childCount <= maxChildren)
       ),
       children = children
     )
