@@ -15,7 +15,7 @@ export function takeOwnershipOfWorkspace(
 ): ThunkAction<void, GiantState, null, WorkspacesAction | AppAction> {
   return (dispatch) => {
     return updateWorkspaceOwner(id, user)
-      .then((res) => {
+      .then(() => {
         dispatch(getWorkspacesMetadata());
         // We need to fire off this second call because "created by"/"owned by" labels as
         // displayed in the "current workspace" view is accessed from the currentWorkspace state,
