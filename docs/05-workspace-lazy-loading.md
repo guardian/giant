@@ -480,8 +480,9 @@ children read, renaming something in a folder with a capture running would hide 
   workspace is in flight, that fetch's response is dropped and the fetch repeated. Repeated
   mutations during a slow whole-tree fetch therefore delay the poll's result until they stop. The
   tree stays current through the partial refreshes in the meantime.
-  A refresh that lands while its workspace is not in the store, because it is loading afresh, drops
-  nothing: that load is what will show the workspace.
+  Only a fetch that began before the refresh was requested is dropped. One that began afterwards
+  read the database after the change was saved, so it is left alone. A sequence number orders the
+  two, not the clock.
 - Rename, sharing, visibility and ownership changes refresh the workspace's metadata only. Rename
   item refreshes the item's parent.
 - A targeted refresh that fails shows its error and leaves the tree as it was. It does not fall

@@ -34,9 +34,7 @@ beforeEach(() => {
 
 test("queues overlapping refreshes and dispatches both parents in a single action", async () => {
   const dispatch = vi.fn();
-  const getState = vi.fn(
-    () => ({ workspaces: { currentWorkspace: null } }) as GiantState,
-  );
+  const getState = vi.fn<() => GiantState>();
   const older = Promise.withResolvers<TreeNode<WorkspaceEntry>>();
   const source = Promise.withResolvers<TreeNode<WorkspaceEntry>>();
   const destination = Promise.withResolvers<TreeNode<WorkspaceEntry>>();

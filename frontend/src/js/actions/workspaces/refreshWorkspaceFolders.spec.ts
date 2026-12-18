@@ -179,7 +179,7 @@ describe("refreshWorkspaceFolders", () => {
     expect(tree()).toEqual({ root: ["new", "g"] });
   });
 
-  test("a refresh that lands while the workspace is loading afresh does not repeat the load", async () => {
+  test("a whole-workspace fetch that began after the refresh was requested is left alone", async () => {
     const { dispatch, tree } = storeWith(folder("root", [file("f")]));
     const children = Promise.withResolvers<TreeNode<WorkspaceEntry>>();
     const loading = Promise.withResolvers<Workspace>();
@@ -187,9 +187,7 @@ describe("refreshWorkspaceFolders", () => {
     fetchWorkspace.mockReturnValueOnce(loading.promise);
 
     const refresh = dispatch(refreshWorkspaceFolders("workspace", ["root"]));
-    const load = dispatch(
-      getWorkspace("workspace", { shouldClearFirst: true }),
-    );
+    const load = dispatch(getWorkspace("workspace"));
     children.resolve(folder("root", [file("f")]));
     await refresh;
     loading.resolve(workspace(folder("root", [file("f"), file("g")])));
