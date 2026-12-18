@@ -1,13 +1,10 @@
 import { moveItem as moveItemApi } from "../../services/WorkspaceApi";
 import { getWorkspace } from "./getWorkspace";
 import { ThunkAction } from "redux-thunk";
-import {
-  AppAction,
-  AppActionType,
-  WorkspacesAction,
-} from "../../types/redux/GiantActions";
+import { AppAction, WorkspacesAction } from "../../types/redux/GiantActions";
 import { GiantState } from "../../types/redux/GiantState";
 import throttle from "lodash/throttle";
+import { itemsFailedError } from "./itemsFailedError";
 
 export function moveItems(
   workspaceId: string,
@@ -24,6 +21,7 @@ export function moveItems(
       1000, // don't refresh the workspace more than once per second
     );
     const batchSize = Math.ceil(itemIds.length / 5);
+    const errors: unknown[] = [];
 
     await Promise.allSettled(
       // Create 5 batches to move items in parallel
@@ -36,7 +34,7 @@ export function moveItems(
           if (itemId !== newParentId) {
             await moveItemApi(workspaceId, itemId, newWorkspaceId, newParentId)
               .then(throttledCallback)
-              .catch((error) => dispatch(() => errorMovingItem(error)))
+              .catch((error) => errors.push(error))
               .finally(onEachSettled);
           } else if (onEachSettled) {
             onEachSettled();
@@ -44,13 +42,10 @@ export function moveItems(
         }
       }),
     );
-  };
-}
 
-function errorMovingItem(error: Error): AppAction {
-  return {
-    type: AppActionType.APP_SHOW_ERROR,
-    message: "Failed to move item",
-    error: error,
+    if (errors.length > 0) {
+      const attempted = itemIds.filter((id) => id !== newParentId).length;
+      dispatch(itemsFailedError("move", errors, attempted));
+    }
   };
 }
