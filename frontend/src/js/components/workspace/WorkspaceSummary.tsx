@@ -1,6 +1,5 @@
 import React, { useState } from "react";
 import {
-  WorkspaceMetadata,
   WorkspaceEntry,
   Workspace,
   isWorkspaceNode,
@@ -38,7 +37,6 @@ type Props = {
   takeOwnershipOfWorkspace: typeof takeOwnershipOfWorkspace;
   collections: Collection[];
   focusedEntry: TreeEntry<WorkspaceEntry> | null;
-  workspaces: WorkspaceMetadata[];
   expandedNodes: TreeNode<WorkspaceEntry>[];
   isAdmin: boolean;
   clearFocus: () => void;
@@ -61,7 +59,6 @@ export default function WorkspaceSummary({
   takeOwnershipOfWorkspace,
   collections,
   focusedEntry,
-  workspaces,
   expandedNodes,
   isAdmin,
   clearFocus,

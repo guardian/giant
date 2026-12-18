@@ -15,7 +15,7 @@ export function setWorkspaceFollowers(
 ): ThunkAction<void, GiantState, null, WorkspacesAction | AppAction> {
   return (dispatch) => {
     return updateWorkspaceFollowers(id, followers)
-      .then((res) => {
+      .then(() => {
         dispatch(getWorkspacesMetadata());
         // We need to fire off this second call because followers metadata as
         // displayed in the "current workspace" view is accessed from the currentWorkspace state,

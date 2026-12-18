@@ -252,7 +252,7 @@ export function workspaceEntryPath(
 }
 
 export function useWorkspaceId(): string | undefined {
-  let match = useRouteMatch("/workspaces/:id");
+  const match = useRouteMatch("/workspaces/:id");
   return (match?.params as any)?.id;
 }
 

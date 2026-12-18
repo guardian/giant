@@ -1347,7 +1347,6 @@ class WorkspacesUnconnected extends React.Component<Props, State> {
           takeOwnershipOfWorkspace={this.props.takeOwnershipOfWorkspace}
           collections={this.props.collections}
           focusedEntry={this.props.focusedEntry}
-          workspaces={this.props.workspacesMetadata}
           expandedNodes={this.props.expandedNodes}
           isAdmin={this.props.myPermissions.includes(
             "CanPerformAdminOperations",

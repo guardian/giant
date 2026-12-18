@@ -195,7 +195,7 @@ async function uploadFiles(
   language: string,
 ): Promise<void> {
   const uploadId = uuid();
-  let workspaceFolderCache: Map<string, string> = new Map();
+  const workspaceFolderCache: Map<string, string> = new Map();
 
   async function nextFile(
     target: WorkspaceTarget,
